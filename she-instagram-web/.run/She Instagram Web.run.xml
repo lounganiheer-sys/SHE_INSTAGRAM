@@ -1,0 +1,13 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="She Instagram Web" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="she.she_instagram_web.SheInstagramWebApplication" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <module name="she-instagram-web" />
+    <envs>
+      <env name="SHE_SECURE_COOKIE" value="false" />
+    </envs>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>
