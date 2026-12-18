@@ -29,7 +29,7 @@ java -cp out\production\SHE_INSTAGRAM Main
 
 ## MySQL Database Setup & Data Import
 
-1. Start MySQL on port `3306` (database: `mydb`, user: `root`, password: `Root@12345`, or configure `SHE_DB_URL`, `SHE_DB_USER`, `SHE_DB_PASS`).
+1. Start MySQL on port `3306` (database: `mydb`, user: `root`). Configure the connection with `SHE_DB_URL`, `SHE_DB_USER`, and `SHE_DB_PASS` as environment variables.
 2. Ensure `mysql-connector-j-8.4.0.jar` is in `lib\`.
 3. Import existing `.txt` data into MySQL:
    ```powershell
