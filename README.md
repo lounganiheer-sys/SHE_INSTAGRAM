@@ -47,17 +47,16 @@ The current Spring Boot application is in [`she-instagram-web/`](she-instagram-w
 - `src/test/` and `test/` — Java tests and browser smoke tests.
 - `pom.xml` and `Dockerfile` — Maven build and deployment.
 
-## Run locally
+## Access the deployed website
 
-1. Open `she-instagram-web/pom.xml` as a Maven project in IntelliJ IDEA; select JDK 21.
-2. Configure the runtime environment variables `SHE_DB_USER`, `SHE_DB_PASS`, and a stable `SHE_IDENTITY_KEY` through a private run configuration. Set `SHE_SECURE_COOKIE=false` only for local HTTP.
-3. Run `SheInstagramWebApplication` or use `mvnw.cmd spring-boot:run` on Windows from the application folder.
-4. Open [http://localhost:3000/](http://localhost:3000/) and check [http://localhost:3000/api/health](http://localhost:3000/api/health).
+Open [https://she-instagram.onrender.com/](https://she-instagram.onrender.com/) from a desktop or mobile browser. No IntelliJ IDEA, Java installation or personal server is needed to use the hosted application.
 
-See the [application README](she-instagram-web/README.md) for detailed TiDB setup, environment variables, database initialization, testing and deployment. The hosted application uses HTTPS and server-side database connectivity; no local Java installation is required to use the public website.
+Render runs the Spring Boot application, which serves the responsive frontend and REST API. TiDB Cloud stores account data, posts, images, follows and notifications. 
 
-Never commit database credentials, identity secrets, recovery keys or real personal data.
+**System flow:** Browser → Render (Spring Boot) → TiDB Cloud
+
+For technical configuration, security and testing details, see the [application README](she-instagram-web/README.md). Never commit database credentials, identity secrets, recovery keys or real personal data.
 
 ## Source version
 
-The default `main` branch contains the final Spring Boot + TiDB application. Earlier desktop and local web versions remain in Git history and legacy branches. The deployed source branch is retained until the hosting configuration has been verified.
+The default `main` branch contains the final Spring Boot + TiDB web application.

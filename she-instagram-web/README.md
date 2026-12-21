@@ -1,48 +1,45 @@
-# She Instagram Web
+# SHE_INSTAGRAM — Final Web Application
 
-This is the final browser-based version of SHE_INSTAGRAM. The public application is hosted at https://she-instagram.onrender.com/. It uses Java 21, Spring Boot 4.2.1, Spring MVC, Spring JDBC, MySQL Connector/J, and a responsive HTML, CSS, and JavaScript frontend.
+**Live website:** [https://she-instagram.onrender.com/](https://she-instagram.onrender.com/)
 
-## Run in IntelliJ IDEA
+A women-focused, responsive photo-sharing application deployed on Render with a TiDB Cloud database. Open the public link on a phone or computer; users do not need to install any software or run a personal web server.
 
-1. Open this folder's `pom.xml` as a Maven project and select JDK 21 for the project and the Maven runner.
-2. Open the included **She Instagram Web** run configuration for `she.she_instagram_web.SheInstagramWebApplication`. Set the following variables in that run configuration or your runtime secret manager.
+## Architecture
 
-   | Variable | Value |
-   | --- | --- |
-   | `SHE_DB_USER` | The full database username from TiDB Cloud's **Connect** panel, including any prefix |
-   | `SHE_DB_PASS` | The database user's password |
-   | `SHE_IDENTITY_KEY` | A stable random application secret of at least 32 characters. Generate it once with `openssl rand -hex 32`. |
-   | `SHE_SECURE_COOKIE` | Set to `false` for local HTTP in IntelliJ. Keep the default `true` on public HTTPS. |
-   | `SHE_DB_INIT_MODE` | Set to `always` once if the application tables do not exist and this database user can create them. The default `never` runs with existing tables. |
+Browser (HTML, CSS, JavaScript) → Render (Java 21, Spring Boot 4.2.1, Spring MVC) → TiDB Cloud (Spring JDBC, MySQL-compatible SQL).
 
-3. Run `SheInstagramWebApplication` and open http://localhost:3000/. Visit `/api/health` to check JDBC connectivity and access to the application schema. A `503` means the connection or schema needs attention.
+The frontend and backend are served by the same application. The repository includes a Dockerfile for packaging the web service, and TiDB Cloud stores the records and uploaded images independently of the web container.
 
-The default `tidb` profile connects to `gateway01.us-east-1.prod.aws.tidbcloud.com:4000/she_instagram_web` with `sslMode=VERIFY_IDENTITY`. The Java trust store must trust the issuing certificate, and the network must permit outbound TCP to the database and satisfy any TiDB Cloud access rules. Use the hostname from the Connect panel to preserve TLS hostname verification. You can override the hostname and port with `SHE_TIDB_HOST` and `SHE_TIDB_PORT`.
+## Implemented functionality
 
-For a shell run, set the same environment variables securely, then use `./mvnw spring-boot:run` on macOS/Linux, or `mvnw.cmd spring-boot:run` on Windows. Spring Boot does not load the example environment file automatically.
+- Account registration, CNIC format validation, authentication and password recovery.
+- Public/private profiles, profile editing, follow requests, approval, blocking and user search.
+- Photo and carousel posts, sepia filters, stickers, likes, comments and notifications.
+- Reporting, automatic moderation and post-owner review.
+- Responsive browser interface for desktop and mobile.
 
-## Database and existing records
+## Security and account recovery
 
-The application uses its own `web_*` tables. The optional initializer contains only `CREATE TABLE IF NOT EXISTS` statements, so rerunning it leaves existing tables and rows in place. In regular use, the JDBC account needs read and write permissions on the app tables. Grant create permissions only when initializing a fresh schema. If a previous application used different tables or a different identity key, keep those records and keys for a separate migration. The initializer never imports or updates legacy records.
+At registration, the application issues a private recovery key. Users must save it securely. Password recovery requires the registered email, CNIC and recovery key; a successful reset rotates the recovery key and invalidates older sessions.
 
-Keep the identity key stable across restarts and deploys so existing CNIC and password-recovery lookups keep working. The site checks the original CNIC format and even final digit. That rule does not verify ownership of a government identity. Password recovery requires the email address, CNIC, and the private recovery key shown at signup. A successful reset rotates the key and invalidates older login sessions.
+Passwords are stored as hashes, and CNIC and recovery values are stored as keyed digests. CNIC validation checks the project-specific format (13 digits and an even final digit); it does not verify government identity. Access to private posts, comments and images is enforced on the server.
 
-## Reused Java code
+## Cloud configuration
 
-The earlier desktop application remains available in Git history. This project carries the original CNIC and password routines, photo and carousel models, sepia and sticker decorators, notification models, and moderation handlers so it can open in IntelliJ independently. Browser profile access follows the desktop protection proxy pattern. Spring events persist notifications alongside account, relationship, and post changes. The REST API replaces the Swing screens and authorizes access to private posts, comments, and photo files on the server.
+Runtime secrets are configured privately in the hosting service and never committed to GitHub.
 
-## Test
+| Environment variable | Purpose |
+| --- | --- |
+| `SHE_DB_USER` | TiDB Cloud database username |
+| `SHE_DB_PASS` | TiDB Cloud database password |
+| `SHE_IDENTITY_KEY` | Stable application secret; preserve it across deployments |
+| `SHE_SECURE_COOKIE` | Enable secure session cookies for public HTTPS (default: true) |
+| `SHE_DB_INIT_MODE` | Schema initialization mode; normally `never` once tables exist |
 
-Run `./mvnw verify` to compile and exercise the Java rules. To run the JDBC health integration test, set `SHE_RUN_DB_TESTS=true` and supply valid database settings. Use a disposable TiDB database for the browser suite, which creates and removes its own temporary accounts. Run the app, then install and launch the browser tests:
+The default TiDB connection uses TLS hostname verification. The `web_*` tables persist data across deployments, and the initializer creates missing tables without deleting existing records. Keep the identity key unchanged so existing account recovery works. The application uses in-memory login sessions, so users sign in again after an application restart.
 
-```sh
-npm install --no-save --package-lock=false playwright
-npx playwright install chromium
-node test/browser-smoke.cjs
-```
+## Project files and testing
 
-The suite covers registration and login, recovery, mobile rendering, privacy, follows, notifications, posting, carousel effects, interactions, moderation, and blocking. Use `SHE_TEST_URL` for a different test server. The `local` Spring profile also accepts a complete `SHE_DB_URL` for local database testing.
+The Maven project includes the Spring Boot application, REST API, database-backed services, models, reusable design-pattern components, static web interface and SQL schema. It includes Java tests and a browser smoke-test suite for registration, recovery, privacy, posts, interactions, moderation, notifications, blocking and mobile rendering. Run destructive or account-creating tests against a disposable test database, not the public production database.
 
-## Deploy
-
-The Dockerfile builds the application image from this folder. Deploy that image behind the host's HTTPS proxy and set the database credentials and identity key through the hosting platform's secret manager. The container listens on port `3000` unless `PORT` is set. Keep secure cookies enabled and restrict direct access to the container so forwarded headers come from your proxy. Uploaded images are stored in TiDB along with the records, so the web container requires no upload volume. Run one replica with the current in-memory session store. Users sign in again after an app restart.
+For the full feature overview, project structure and design-pattern justification, see the [main project README](../README.md).
