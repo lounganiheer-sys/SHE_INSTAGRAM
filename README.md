@@ -60,3 +60,9 @@ For technical configuration, security and testing details, see the [application 
 ## Source version
 
 The default `main` branch contains the final Spring Boot + TiDB web application.
+
+## Team Contributions
+
+Each group member records their own contribution to the project below.
+
+<!-- Add your own entry using: - **Name (@GitHubUsername)** — actual work completed, files or deliverables. -->
