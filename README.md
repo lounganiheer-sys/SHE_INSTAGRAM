@@ -61,6 +61,65 @@ For technical configuration, security and testing details, see the [application 
 
 The default `main` branch contains the final Spring Boot + TiDB web application.
 
+## Database Demo Queries
+
+Open the TiDB Cloud SQL Editor for the project's database connection. Run these read-only SQL queries to demonstrate that the application stores and retrieves records from the cloud database. Use test accounts only during the demonstration; do not expose real users' emails or private data.
+
+### 1. Display the database tables
+
+This selects the application's database and lists all of its tables, including users, posts, photos, follows, likes, comments, notifications and reports.
+
+```sql
+USE she_instagram_web;
+SHOW TABLES;
+```
+
+### 2. Display registered users, emails and their posts
+
+This shows each username, full name, email, post caption and photo count. Users without posts also appear, with empty post values.
+
+```sql
+SELECT u.username, u.full_name, u.email,
+       p.caption, p.photo_count
+FROM web_users u
+LEFT JOIN web_posts p ON u.username = p.username;
+```
+
+### 3. Display posts and engagement counts
+
+This shows the post author's username, caption, number of uploaded photos, total likes and total comments for each post.
+
+```sql
+SELECT p.username, p.caption, p.photo_count,
+       (SELECT COUNT(*) FROM web_likes l
+        WHERE l.post_id = p.id) AS likes,
+       (SELECT COUNT(*) FROM web_comments c
+        WHERE c.post_id = p.id) AS comments
+FROM web_posts p;
+```
+
+### 4. Display followers and follow requests
+
+This identifies who follows whom and whether the follow is approved or still pending.
+
+```sql
+SELECT follower, followed,
+       CASE WHEN accepted = TRUE THEN 'Approved'
+            ELSE 'Pending' END AS status
+FROM web_follows;
+```
+
+### 5. Display notifications
+
+This shows the notification recipient, the user who triggered the event, the notification message and its creation time.
+
+```sql
+SELECT recipient, actor, message, created_at
+FROM web_notifications;
+```
+
+These queries do not modify, insert or delete any records. Password hashes, CNIC digests, recovery digests and database credentials are deliberately excluded.
+
 ## Team Contributions
 
 - **HEER:** Core project development, feature improvements, TiDB Cloud integration, Spring Boot configuration, application testing, UML diagram references, project documentation, and pattern justification.
