@@ -123,5 +123,6 @@ These queries do not modify, insert or delete any records. Password hashes, CNIC
 ## Team Contributions
 
 - **HEER:** Core project development, feature improvements, TiDB Cloud integration, Spring Boot configuration, application testing, UML diagram references, project documentation, and pattern justification.
-
+  
+- **AZKAA:** GUI design improvements, MySQL database integration, Render cloud deployment, public hosting configuration, and handwritten Use Case Diagram.
 <!-- Add your own entry using: - **Name (@GitHubUsername)** — actual work completed, files or deliverables. -->
