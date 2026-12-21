@@ -125,4 +125,5 @@ These queries do not modify, insert or delete any records. Password hashes, CNIC
 - **HEER:** Core project development, feature improvements, TiDB Cloud integration, Spring Boot configuration, application testing, UML diagram references, project documentation, and pattern justification.
   
 - **AZKAA:** GUI design improvements, MySQL database integration, Render cloud deployment, public hosting configuration, and handwritten Use Case Diagram.
-<!-- Add your own entry using: - **Name (@GitHubUsername)** — actual work completed, files or deliverables. -->
+
+- **ALMAS:** Photo and carousel post module responsibilities (Post.java, PhotoPost.java, CarouselPost.java), Sequence Diagram and Class Diagram preparation.
