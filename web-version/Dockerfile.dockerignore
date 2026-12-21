@@ -1,8 +1,0 @@
-**
-!src/
-!src/**
-!web-version/
-!web-version/pom.xml
-!web-version/src/
-!web-version/src/**
-!web-version/Dockerfile

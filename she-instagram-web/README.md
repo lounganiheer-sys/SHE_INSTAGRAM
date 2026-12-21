@@ -1,6 +1,6 @@
 # She Instagram Web
 
-This standalone Maven project combines the uploaded Spring Boot scaffold with the existing `web-version` implementation from commit `6a46dfa`. It uses Java 21, Spring Boot 4.2.1, Spring MVC, Spring JDBC, MySQL Connector/J, and a responsive HTML, CSS, and JavaScript frontend.
+This is the final browser-based version of SHE_INSTAGRAM. The public application is hosted at https://she-instagram.onrender.com/. It uses Java 21, Spring Boot 4.2.1, Spring MVC, Spring JDBC, MySQL Connector/J, and a responsive HTML, CSS, and JavaScript frontend.
 
 ## Run in IntelliJ IDEA
 
@@ -29,7 +29,7 @@ Keep the identity key stable across restarts and deploys so existing CNIC and pa
 
 ## Reused Java code
 
-The desktop packages remain in the repository. This project carries the original CNIC and password routines, photo and carousel models, sepia and sticker decorators, notification models, and moderation handlers so it can open in IntelliJ independently. Browser profile access follows the desktop protection proxy pattern. Spring events persist notifications alongside account, relationship, and post changes. The REST API replaces the Swing screens and authorizes access to private posts, comments, and photo files on the server.
+The earlier desktop application remains available in Git history. This project carries the original CNIC and password routines, photo and carousel models, sepia and sticker decorators, notification models, and moderation handlers so it can open in IntelliJ independently. Browser profile access follows the desktop protection proxy pattern. Spring events persist notifications alongside account, relationship, and post changes. The REST API replaces the Swing screens and authorizes access to private posts, comments, and photo files on the server.
 
 ## Test
 
