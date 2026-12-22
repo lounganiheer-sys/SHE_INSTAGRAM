@@ -85,7 +85,7 @@ async function users(target) {
           await search(query);
         }));
       listen(row, '[data-delete]', () => confirm(`Delete @${user.username}?`,
-        'This permanently removes the account, posts, photos, videos, comments, likes, follows, blocks, notifications, conversations, messages and KYC requests. Administrative audit records are retained.',
+        'This permanently removes the account, posts, photos, videos, comments, likes, follows, blocks, notifications, any archived conversations, and KYC requests. Administrative audit records are retained.',
         async data => { await api(`/users/${url(user.username)}`, 'DELETE', data); content.replaceChildren(); await search(query); }, user.username));
       listen(row, '[data-content]', () => userContent(content, user.username));
     });
@@ -107,16 +107,22 @@ async function userContent(target, username) {
 }
 async function kyc(target) {
   await list(target, '/kyc', item => {
-    const samples = [item.selfie && 'selfie', item.cnic && 'cnic-front', item.cnic && 'cnic-back'].filter(Boolean);
+    const samples = item.real && !item.documentsAvailable ? [] : [item.selfie && 'selfie', item.cnic && 'cnic-front', item.cnic && 'cnic-back'].filter(Boolean);
     target.insertAdjacentHTML('beforeend', `<article class="card panel stack">
       <div class="row between wrap"><h2>@${escape(item.username)}</h2><strong class="status">${escape(item.status)}</strong></div>
-      <p>${item.cnic ? 'Synthetic card samples included.' : 'Sample selfie only. It does not establish government identity.'}</p>
+      <p>${item.real ? (item.documentsAvailable ? 'Private identity evidence. Do not copy or share the images.' : 'Identity images were deleted or expired.')
+        : 'Synthetic test evidence.'} Manual review does not establish government identity.</p>
       <div class="row wrap">${samples.map(name =>
         `<a class="button outline" target="_blank" rel="noopener" href="/api/admin/kyc/${url(item.id)}/evidence/${url(name)}">${escape(name.replace('-', ' '))}</a>`).join('')}</div>
       ${item.reason ? `<p>${escape(item.reason)}</p>` : ''}
-      ${item.status === 'Pending' ? `<form class="stack"><label>Review decision<select name="status"><option>Approved</option><option>Rejected</option></select></label>
+      ${item.real && item.documentsAvailable ? '<button type="button" data-erase-documents>Delete identity images</button>' : ''}
+      ${item.status === 'Pending' && (!item.real || item.documentsAvailable) ? `<form class="stack"><label>Review decision<select name="status"><option>Approved</option><option>Rejected</option></select></label>
         <label>Reason (required to reject)<textarea name="reason" maxlength="300"></textarea></label><button type="submit" class="primary">Save decision</button></form>` : ''}</article>`);
-    const form = target.lastElementChild.querySelector('form');
+    const current = target.lastElementChild;
+    listen(current, '[data-erase-documents]', () => confirm('Delete identity images?',
+      'This permanently removes the stored images. A pending request will be closed so the user can resubmit.',
+      async () => { await api(`/kyc/${url(item.id)}/documents`, 'DELETE'); await render(); }));
+    const form = current.querySelector('form');
     if (form) submit(form, async data => { await api(`/kyc/${url(item.id)}`, 'PUT', data); await render(); });
   });
 }

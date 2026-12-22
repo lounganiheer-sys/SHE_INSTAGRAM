@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import service.PasswordUtil;
+import she.she_instagram_web.KycDocuments;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -32,18 +33,20 @@ class AdminApi {
     record Confirmation(String username) {}
     record Principal(String username, String role, long deadline) {}
     record User(String username, String email, boolean verified, boolean suspended) {}
-    record Case(String id, String username, String status, boolean selfie, boolean cnic, String reason) {}
+    record Case(String id, String username, String status, boolean selfie, boolean cnic, String reason, boolean real, boolean documentsAvailable) {}
     record Post(String id, String username, String caption) {}
     record Comment(long id, String username, String body) {}
     record Audit(String administrator, String action, String target, String time) {}
 
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
+    private final KycDocuments documents;
     private final String dummyHash = PasswordUtil.hashPassword(UUID.randomUUID().toString());
 
-    AdminApi(JdbcTemplate db, TransactionTemplate tx) {
+    AdminApi(JdbcTemplate db, TransactionTemplate tx, KycDocuments documents) {
         this.db = db;
         this.tx = tx;
+        this.documents = documents;
     }
 
     @GetMapping("/session")
@@ -86,6 +89,7 @@ class AdminApi {
         var session = request.getSession();
         session.removeAttribute("account");
         session.removeAttribute("emailTicket");
+        session.removeAttribute("kycDraft");
         session.setAttribute("administrator", new Principal(input.username(), found.getValue(), now + 1_800_000));
         session.setAttribute("csrf", UUID.randomUUID().toString());
     }
@@ -134,34 +138,60 @@ class AdminApi {
     }
 
     @GetMapping("/kyc")
-    List<Case> cases(HttpSession session, @RequestParam(defaultValue = "0") int offset) {
-        require(session, false);
+    List<Case> cases(HttpSession session, @RequestParam(defaultValue = "0") int offset, HttpServletRequest http) {
+        Principal admin = require(session, false);
         return db.query("""
-            SELECT id,username,status,selfie,cnic_pair,reason FROM web_kyc_requests
-            ORDER BY (status='Pending') DESC,submitted_at DESC,id DESC LIMIT 30 OFFSET ?
+            SELECT k.id,k.username,k.status,k.selfie,k.cnic_pair,k.reason,s.request_id IS NOT NULL,
+                   s.request_id IS NOT NULL AND s.erased_at IS NULL AND s.expires_at>CURRENT_TIMESTAMP(3)
+            FROM web_kyc_requests k LEFT JOIN web_kyc_document_sets s ON s.request_id=k.id
+            WHERE s.request_id IS NULL OR ?
+            ORDER BY (k.status='Pending') DESC,k.submitted_at DESC,k.id DESC LIMIT 30 OFFSET ?
             """, (rs, row) -> new Case(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4),
-                rs.getBoolean(5), rs.getString(6)), Math.max(0, offset));
+                rs.getBoolean(5), rs.getString(6), rs.getBoolean(7), rs.getBoolean(8)),
+                http.isSecure() && documents.reviewer(admin.username()), Math.max(0, offset));
     }
 
-    @GetMapping(value = "/kyc/{id}/evidence/{sample}", produces = MediaType.IMAGE_PNG_VALUE)
-    ClassPathResource evidence(HttpSession session, @PathVariable UUID id, @PathVariable String sample) {
+    @GetMapping("/kyc/{id}/evidence/{sample}")
+    ResponseEntity<?> evidence(HttpSession session, @PathVariable UUID id, @PathVariable String sample,
+            HttpServletRequest http) {
         Principal admin = require(session, false);
-        Case request = db.query("SELECT username,status,selfie,cnic_pair,reason FROM web_kyc_requests WHERE id=?",
-                (rs, row) -> new Case(id.toString(), rs.getString(1), rs.getString(2), rs.getBoolean(3), rs.getBoolean(4),
-                    rs.getString(5)), id.toString()).stream().findFirst().orElseThrow(AdminApi::missing);
+        Case request = db.query("""
+                SELECT k.username,k.status,k.selfie,k.cnic_pair,k.reason,s.request_id IS NOT NULL
+                FROM web_kyc_requests k LEFT JOIN web_kyc_document_sets s ON s.request_id=k.id WHERE k.id=?
+                """, (rs, row) -> new Case(id.toString(), rs.getString(1), rs.getString(2), rs.getBoolean(3),
+                    rs.getBoolean(4), rs.getString(5), rs.getBoolean(6), false), id.toString())
+                .stream().findFirst().orElseThrow(AdminApi::missing);
         boolean included = switch (sample) {
             case "selfie" -> request.selfie();
             case "cnic-front", "cnic-back" -> request.cnic();
             default -> false;
         };
         if (!included) throw missing();
+        if (request.real()) {
+            String slot = sample.replace("cnic-", "");
+            byte[] proof = documents.view(id.toString(), slot, admin.username(), http);
+            audit(admin.username(), "VIEW_KYC_DOCUMENT", id.toString());
+            return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).header("Cache-Control", "no-store").body(proof);
+        }
         audit(admin.username(), "VIEW_KYC_SAMPLE", id.toString());
-        return new ClassPathResource("static/samples/" + sample + ".png");
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(new ClassPathResource("static/samples/" + sample + ".png"));
+    }
+
+    @DeleteMapping("/kyc/{id}/documents")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void eraseDocuments(HttpSession session, @PathVariable UUID id, HttpServletRequest http) {
+        Principal admin = require(session, false);
+        documents.requireHttps(http);
+        if (!documents.reviewer(admin.username())) throw error(HttpStatus.FORBIDDEN, "Real-document access is restricted.");
+        tx.executeWithoutResult(status -> {
+            documents.erase(id.toString());
+            audit(admin.username(), "ERASE_KYC_DOCUMENTS", id.toString());
+        });
     }
 
     @PutMapping("/kyc/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void review(HttpSession session, @PathVariable UUID id, @RequestBody Decision decision) {
+    void review(HttpSession session, @PathVariable UUID id, @RequestBody Decision decision, HttpServletRequest http) {
         Principal admin = require(session, false);
         if (!"Approved".equals(decision.status()) && !"Rejected".equals(decision.status())) {
             throw error(HttpStatus.BAD_REQUEST, "Choose Approved or Rejected.");
@@ -171,6 +201,16 @@ class AdminApi {
             throw error(HttpStatus.BAD_REQUEST, "Add a reason so the user can resubmit.");
         }
         tx.executeWithoutResult(status -> {
+            if (db.queryForList("SELECT id FROM web_kyc_requests WHERE id=? FOR UPDATE", String.class, id.toString()).isEmpty()) throw missing();
+            var real = db.query("""
+                SELECT erased_at IS NULL AND expires_at>CURRENT_TIMESTAMP(3)
+                FROM web_kyc_document_sets WHERE request_id=?
+                """, (rs, row) -> rs.getBoolean(1), id.toString());
+            if (!real.isEmpty()) {
+                documents.requireHttps(http);
+                if (!documents.reviewer(admin.username())) throw error(HttpStatus.FORBIDDEN, "Real-document access is restricted.");
+                if (!real.getFirst()) throw missing();
+            }
             check(db.update("""
                 UPDATE web_kyc_requests SET status=?,reason=?,reviewer=?,reviewed_at=CURRENT_TIMESTAMP(3)
                 WHERE id=? AND status='Pending'

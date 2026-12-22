@@ -16,7 +16,7 @@ const sample = name => join(__dirname, '../src/main/resources/static/samples', `
 const base = process.env.SHE_TEST_URL || 'http://127.0.0.1:3000';
 const suffix = crypto.randomBytes(4).toString('hex');
 const first = {name: 'Jasmine Smoke', username: `jasmine_${suffix}`, password: `Flower-${suffix}!`,
-  cnic: `0${crypto.randomInt(10 ** 10, 10 ** 11)}2`};
+  cnic: `3${crypto.randomInt(10 ** 10, 10 ** 11)}2`};
 const second = {name: 'Nadia Smoke', username: `nadia_${suffix}`, password: `Garden-${suffix}!`,
   cnic: `0${crypto.randomInt(10 ** 10, 10 ** 11)}4`};
 for (const account of [first, second]) account.email = `${account.username}@example.invalid`;
@@ -49,11 +49,16 @@ async function register(page, account) {
   await click(page, 'Verify email');
   await page.getByLabel('Full name').fill(account.name);
   await page.getByLabel('Username', {exact: true}).fill(account.username);
-  await page.getByLabel('Demo CNIC').fill(account.cnic);
+  await page.getByLabel('CNIC Number').fill(account.cnic);
   await page.locator('input[name=password]').fill(account.password);
   await page.locator('input[name=confirm]').fill(account.password);
-  await click(page, 'Continue to samples');
-  await page.getByLabel('Sample selfie').setInputFiles(sample('selfie'));
+  await click(page, 'Continue to Identity Verification');
+  assert.equal(await page.getByRole('link', {name:/download/i}).count(), 0);
+  await click(page, 'Use selfie test image');
+  await page.getByRole('img', {name:'Selfie preview'}).waitFor();
+  await page.getByRole('button', {name:'Remove Selfie'}).click();
+  assert.equal(await page.getByRole('img', {name:'Selfie preview'}).count(), 0);
+  await click(page, 'Use selfie test image');
   await click(page, 'Review submission');
   await click(page, 'Create account and submit');
   const recovery = page.locator('dialog code');
@@ -141,13 +146,15 @@ async function run(browser) {
     assert.equal((await admin(reviewerContext,`/kyc/${firstCase.id}`,'PUT',{status:'Rejected',reason:'Add both card samples.'})).status(),204);
     await goto(a,'verification','Verification');
     await a.getByText('Rejected',{exact:true}).waitFor();
-    const invalidSample = a.getByLabel('Sample selfie');
+    assert.equal(await a.getByRole('button',{name:'Send code'}).count(),0);
+    assert.equal((await request(desktop,'/email/start','POST',{email:first.email,password:first.password})).status(),400);
+    const invalidSample = a.getByLabel('Selfie',{exact:true});
     await invalidSample.setInputFiles(file('not-an-approved-sample.png'));
     await click(a,'Submit for review');
-    await a.getByRole('alert').filter({hasText:'Choose only the downloadable demo samples.'}).waitFor();
-    await invalidSample.setInputFiles(sample('selfie'));
-    await a.getByLabel('Sample CNIC front').setInputFiles(sample('cnic-front'));
-    await a.getByLabel('Sample CNIC back').setInputFiles(sample('cnic-back'));
+    await a.getByRole('alert').filter({hasText:'Use only the supplied test images.'}).waitFor();
+    await click(a,'Use selfie test image');
+    await click(a,'Use cnic front test image');
+    await click(a,'Use cnic back test image');
     await click(a,'Submit for review');
     await a.getByText('Pending',{exact:true}).waitFor();
     firstCase = await caseFor(first.username);
@@ -221,17 +228,9 @@ async function run(browser) {
     assert.equal((await request(mobile, protectedPhoto)).status(), 200);
     console.log('PASS profile photo, private media, carousel effects, search, rejection, approval, and feed');
     assert.equal((await request(mobile,`/posts/${id}`,'PUT',{text:'someone else'})).status(),403);
-    await goto(b,`write/${first.username}`,'Messages');
-    await b.getByLabel('Message',{exact:true}).fill('Private hello');
-    await click(b,'Send message');
-    await b.getByText('Private hello',{exact:true}).waitFor();
-    const threads = await (await request(mobile,'/messages')).json();
-    const threadId = threads[0].id;
-    assert.equal((await request(desktop,`/messages/${threadId}`)).status(),200);
-    const visitor = await browser.newContext();
-    assert.equal((await request(visitor,`/messages/${threadId}`)).status(),401);
-    await visitor.close();
-    await goto(b,'feed','Your feed');
+    assert.equal(await b.getByRole('navigation').getByRole('link',{name:'Messages'}).count(),0);
+    assert.equal((await request(mobile,'/messages')).status(),404);
+    assert.ok([404,405].includes((await request(mobile,`/messages/to/${first.username}`,'POST',{text:'removed'})).status()));
 
     const video = execFileSync('ffmpeg', ['-loglevel','error','-f','lavfi','-i','color=pink:s=160x96:r=10','-t','1',
       '-c:v','libx264','-threads','1','-pix_fmt','yuv420p','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1']);
@@ -258,7 +257,7 @@ async function run(browser) {
       headers:{'X-CSRF-Token':(await (await desktop.request.get(`${base}/api/session`)).json()).csrf},
       multipart:{video:{name:'fake.mp4',mimeType:'video/mp4',buffer:Buffer.from('invalid')}}});
     assert.equal(badVideo.status(),400);
-    console.log('PASS post editing/ownership, private message access, and transcoded video byte ranges');
+    console.log('PASS post editing/ownership, messaging removal, and transcoded video byte ranges');
 
 
     await received.getByRole('button', {name: '0 likes'}).click();
@@ -353,9 +352,13 @@ async function run(browser) {
     console.log('PASS blocking, unblocking, recovery-key rotation, session invalidation, and CNIC sign-in');
     const changedEmail = `updated_${suffix}@example.invalid`;
     assert.equal((await request(mobile,'/email/start','POST',{email:changedEmail,password:'wrong-password'})).status(),401);
-    assert.equal((await request(mobile,'/email/start','POST',{email:changedEmail,password:second.password})).status(),204);
-    assert.equal((await request(mobile,'/email/verify','POST',{code:await otp(changedEmail)})).status(),200);
-    assert.equal((await request(mobile,'/account/email','POST',{email:changedEmail,password:second.password})).status(),204);
+    await goto(b,'email-settings','Account settings');
+    await b.getByLabel('Email',{exact:true}).fill(changedEmail);
+    await b.locator('input[name=password]').fill(second.password);
+    await click(b,'Send code');
+    await b.getByLabel('Verification code').fill(await otp(changedEmail));
+    await click(b,'Verify and save');
+    await b.getByRole('heading',{name:'Change email'}).waitFor();
     const updated = await (await request(mobile,'/verification')).json();
     assert.equal(updated.email,changedEmail);
     assert.equal(updated.emailVerified,true);
@@ -375,11 +378,10 @@ async function run(browser) {
     await click(dashboard,'Search');
     const row = dashboard.locator('article').filter({hasText:second.username});
     await row.getByRole('button',{name:'Delete permanently'}).click();
-    await dashboard.locator('dialog').getByText(/conversations, messages and KYC requests/).waitFor();
+    await dashboard.locator('dialog').getByText(/archived conversations, and KYC requests/).waitFor();
     await dashboard.locator('dialog').getByRole('button',{name:'Cancel'}).click();
     assert.equal((await admin(adminContext,`/users/${second.username}`,'DELETE',{username:'wrong'})).status(),400);
     assert.equal((await admin(adminContext,`/users/${second.username}`,'DELETE',{username:second.username})).status(),204);
-    assert.equal((await request(desktop,`/messages/${threadId}`)).status(),404);
     assert.equal((await admin(adminContext,'/users/demo_admin','DELETE',{username:'demo_admin'})).status(),404);
     const audit = await (await admin(adminContext,'/audit')).json();
     assert.ok(audit.some(row=>row.action==='DELETE_USER' && row.target===second.username));

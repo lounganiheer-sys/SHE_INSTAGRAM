@@ -25,9 +25,14 @@ class SchemaUpgrade implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         db.execute("CREATE TABLE IF NOT EXISTS web_schema_migrations (version INT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
-        if (!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM web_schema_migrations WHERE version=1)", Boolean.class))) {
-            new ResourceDatabasePopulator(new ClassPathResource("migrations/001-enhancements.sql")).execute(source);
-            db.update("INSERT IGNORE INTO web_schema_migrations(version) VALUES (1)");
+        apply(1, "001-enhancements.sql");
+        apply(2, "002-real-identity-evidence.sql");
+    }
+
+    private void apply(int version, String file) {
+        if (!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM web_schema_migrations WHERE version=?)", Boolean.class, version))) {
+            new ResourceDatabasePopulator(new ClassPathResource("migrations/" + file)).execute(source);
+            db.update("INSERT IGNORE INTO web_schema_migrations(version) VALUES (?)", version);
         }
     }
 }

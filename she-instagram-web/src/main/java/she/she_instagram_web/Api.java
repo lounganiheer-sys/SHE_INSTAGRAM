@@ -37,11 +37,11 @@ class Api {
     private final JdbcTemplate db;
     private final EmailVerification emailVerification;
     private final Verification verification;
-    private final Messages messages;
+    private final KycDocuments documents;
     private final Videos videos;
 
     Api(Accounts accounts, Profiles profiles, Posts posts, Activity activity, PhotoRenderer photos, JdbcTemplate db,
-        EmailVerification emailVerification, Verification verification, Messages messages, Videos videos) {
+        EmailVerification emailVerification, Verification verification, KycDocuments documents, Videos videos) {
         this.accounts = accounts;
         this.profiles = profiles;
         this.posts = posts;
@@ -50,7 +50,7 @@ class Api {
         this.db = db;
         this.emailVerification = emailVerification;
         this.verification = verification;
-        this.messages = messages;
+        this.documents = documents;
         this.videos = videos;
     }
 
@@ -58,8 +58,8 @@ class Api {
     Map<String, String> health() {
         try {
             db.queryForObject("SELECT COUNT(*) FROM (SELECT username FROM web_users LIMIT 1) AS probe", Integer.class);
-            if (!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM web_schema_migrations WHERE version=1)", Boolean.class))) {
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Apply the enhancement migration.");
+            if (!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM web_schema_migrations WHERE version=2)", Boolean.class))) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Apply the verification migration.");
             }
         } catch (DataAccessException e) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "The application database is unavailable.");
@@ -93,6 +93,10 @@ class Api {
         if (account != null) {
             account(session);
             accounts.confirm(account, input.password());
+            var status = verification.status(account.username());
+            if (status.emailVerified() && status.email().equals(Accounts.email(input.email()))) {
+                throw Checks.bad("This email is already verified.");
+            }
         }
         session.setAttribute("emailTicket", emailVerification.issue(input.email(), account == null ? null : account.username(), request.getRemoteAddr()));
     }
@@ -125,8 +129,57 @@ class Api {
     @PostMapping(value = "/verification", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     void submitVerification(HttpSession session, @RequestPart(required = false) MultipartFile selfie,
-            @RequestPart(required = false) MultipartFile front, @RequestPart(required = false) MultipartFile back) {
-        verification.submit(viewer(session), verification.check(selfie, front, back));
+            @RequestPart(required = false) MultipartFile front, @RequestPart(required = false) MultipartFile back,
+            @RequestParam(required = false) String consent, HttpServletRequest request) {
+        String owner = viewer(session);
+        verification.submit(owner, evidence(request, owner, consent, selfie, front, back));
+        session.removeAttribute("kycDraft");
+    }
+
+    @GetMapping("/verification/config")
+    Map<String, Object> verificationConfig() {
+        return Map.of("real", documents.real(), "consent", documents.consentVersion());
+    }
+
+    @PutMapping(value = "/verification/draft/{slot}", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void uploadDocument(HttpSession session, HttpServletRequest request, @PathVariable String slot,
+            @RequestHeader("X-KYC-Consent") String consent) throws java.io.IOException {
+        Accounts.Account signedIn = (Accounts.Account) session.getAttribute("account");
+        String owner = signedIn == null ? null : viewer(session);
+        if (owner == null ? !emailVerification.hasVerifiedEmail(session, null) : !verification.status(owner).emailVerified()) {
+            throw Checks.forbidden();
+        }
+        documents.draftUpload(request, owner, slot, consent);
+    }
+
+    @DeleteMapping("/verification/draft")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void clearDraft(HttpSession session) {
+        session.removeAttribute("kycDraft");
+    }
+
+    @DeleteMapping("/verification/documents")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void eraseDocuments(HttpSession session, HttpServletRequest request, @RequestBody Password input) {
+        documents.requireHttps(request);
+        var account = account(session);
+        accounts.confirm(account, input.password());
+        verification.eraseOwnedDocuments(account.username());
+    }
+
+    private Verification.Evidence evidence(HttpServletRequest request, String owner, String consent,
+            MultipartFile selfie, MultipartFile front, MultipartFile back) {
+        if (request instanceof org.springframework.web.multipart.MultipartHttpServletRequest multipart) {
+            for (String slot : List.of("selfie", "front", "back")) {
+                if (multipart.getFiles(slot).size() > 1) throw Checks.bad("Choose one image per identity field.");
+            }
+        }
+        if (documents.real()) {
+            if (selfie != null || front != null || back != null) throw Checks.bad("Use the protected identity upload.");
+            return verification.realEvidence(documents.submission(request, owner, consent));
+        }
+        return verification.check(selfie, front, back);
     }
 
     @PostMapping(value = "/signup", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -134,12 +187,12 @@ class Api {
     Map<String, String> signup(@RequestParam String fullName, @RequestParam String username, @RequestParam String email,
             @RequestParam String cnic, @RequestParam String password, @RequestPart(required = false) MultipartFile selfie,
             @RequestPart(required = false) MultipartFile front, @RequestPart(required = false) MultipartFile back,
-            HttpServletRequest request) {
+            @RequestParam(required = false) String consent, HttpServletRequest request) {
         HttpSession session = request.getSession();
         if (session.getAttribute("account") != null) throw Checks.bad("Sign out before signing up.");
         emailVerification.verified(session, null, email);
         Accounts.Registration result = accounts.signup(new Accounts.Signup(fullName, username, email, cnic, password),
-                verification.check(selfie, front, back), verification);
+                evidence(request, null, consent, selfie, front, back), verification);
         signIn(request, result.account());
         return Map.of("username", result.account().username(), "recoveryKey", result.recoveryKey());
     }
@@ -286,22 +339,6 @@ class Api {
         posts.edit(viewer(session), id.toString(), input.text());
     }
 
-    @GetMapping("/messages")
-    List<Messages.Thread> inbox(HttpSession session, @RequestParam(defaultValue = "0") int offset) {
-        return messages.inbox(viewer(session), offset(offset));
-    }
-
-    @GetMapping("/messages/{id}")
-    Messages.Conversation messages(HttpSession session, @PathVariable UUID id, @RequestParam(defaultValue = "0") int offset) {
-        return messages.read(viewer(session), id.toString(), offset(offset));
-    }
-
-    @PostMapping("/messages/to/{username}")
-    @ResponseStatus(HttpStatus.CREATED)
-    Map<String, String> message(HttpSession session, @PathVariable String username, @RequestBody Text input) {
-        return Map.of("id", messages.send(viewer(session), Profiles.handle(username), input.text()));
-    }
-
     @PutMapping("/posts/{id}/like")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void like(HttpSession session, @PathVariable UUID id, @RequestBody Choice input) {
@@ -370,6 +407,7 @@ class Api {
     private void signIn(HttpServletRequest request, Accounts.Account account) {
         request.changeSessionId();
         request.getSession().removeAttribute("emailTicket");
+        request.getSession().removeAttribute("kycDraft");
         request.getSession().removeAttribute("administrator");
         request.getSession().setAttribute("account", account);
     }

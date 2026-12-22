@@ -123,6 +123,11 @@ class EmailVerification {
         return ticket != null && java.util.Objects.equals(ticket.owner(), owner) ? ticket : null;
     }
 
+    boolean hasVerifiedEmail(HttpSession session, String owner) {
+        Ticket ticket = current(session, owner);
+        return ticket != null && ticket.verifiedUntil() > clock.millis();
+    }
+
     String verified(HttpSession session, String owner, String email) {
         Ticket ticket = current(session, owner);
         if (ticket == null || ticket.verifiedUntil() <= clock.millis() || !ticket.email().equals(Accounts.email(email))) {

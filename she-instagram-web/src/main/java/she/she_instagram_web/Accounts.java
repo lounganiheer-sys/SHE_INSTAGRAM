@@ -45,10 +45,12 @@ class Accounts {
         String username = Checks.text(signup.username(), 3, 30, "Username").toLowerCase(Locale.ROOT);
         if (!username.matches("[a-z0-9_]+")) throw Checks.bad("Use only letters, numbers, and underscores in the username.");
         String email = email(signup.email());
-        String cnic = Checks.text(signup.cnic(), 13, 16, "CNIC").replace("-", "");
-        if (!desktopRules.isValidFemaleCnic(cnic) || !cnic.matches("0[0-9]{12}")) {
-            throw Checks.bad("Enter a fictional 13-digit CNIC starting with 0 and ending in an even digit.");
+        String formattedCnic = Checks.text(signup.cnic(), 13, 15, "CNIC Number");
+        if (!formattedCnic.matches("[0-9]{13}|[0-9]{5}-[0-9]{7}-[0-9]")
+                || !desktopRules.isValidFemaleCnic(formattedCnic)) {
+            throw Checks.bad("Enter a valid CNIC number.");
         }
+        String cnic = formattedCnic.replace("-", "");
         String recovery = token();
         try {
             db.update("""

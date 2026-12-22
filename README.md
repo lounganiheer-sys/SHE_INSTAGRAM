@@ -130,9 +130,6 @@ These queries do not modify, insert or delete any records. Password hashes, CNIC
 
 - - **DANISH:** Notification module responsibilities (Notification.java, LikeNotification.java, FollowNotification.java), including inheritance and notification behavior.
 
-## Enhanced web branch
+## Final web branch
 
-The Spring Boot project on `enhanced-web-version` includes email verification,
-demo KYC, independent administration, video, nested comments and private
-messages. See the [web project guide](she-instagram-web/README.md) for the IntelliJ
-configuration, the non-destructive TiDB migration, and test instructions.
+The project on `final-web-version` includes email verification, synthetic and opt-in real-document KYC, independent administration, video, and nested comments. The messaging routes and UI have been removed. See the [web project guide](she-instagram-web/README.md) for IntelliJ setup, identity document settings and the non-destructive TiDB migrations.

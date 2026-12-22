@@ -44,11 +44,9 @@ The Maven project includes the Spring Boot application, REST API, database-backe
 
 For the full feature overview, project structure and design-pattern justification, see the [main project README](../README.md).
 
-## Enhanced verification and administration
+## Final verification and administration
 
-The `enhanced-web-version` branch adds email OTP, demo KYC, an independent admin
-dashboard, caption editing, compressed video, comment replies and mentions, and
-private messages. It keeps the TiDB profile and the original pink theme.
+The `final-web-version` branch keeps OTP registration, manual KYC, the independent admin dashboard, media, replies and mentions. The messaging interface and endpoints have been removed. The legacy conversation tables remain in TiDB without a destructive migration. Existing user deletion rules still apply when an account is deliberately deleted.
 
 ### Configure and run in IntelliJ IDEA
 
@@ -88,9 +86,9 @@ administrator-deletion operation. Keep administrative credentials private.
 ### Database upgrade and fresh-database option
 
 Back up TiDB and its application identity key before a production migration.
-Run the enhancement migration once from a single instance with
+Run the pending migrations once from a single instance with
 `SHE_DB_MIGRATE=true` after confirming that the baseline tables exist. The
-versioned SQL is in `src/main/resources/migrations/001-enhancements.sql`. The
+versioned SQL is in `src/main/resources/migrations/`. Migration 002 adds document storage and leaves prior accounts, KYC submissions and message tables in place. The
 runner records completions in `web_schema_migrations` and can rerun an interrupted
 step because each table uses `CREATE TABLE IF NOT EXISTS`. Turn the flag off
 after verifying `/api/health`. The migration creates new tables and leaves baseline
@@ -102,11 +100,15 @@ For a fresh start, create a **new empty database** in TiDB Cloud and point
 for its first start. Check health, then turn both flags off for regular starts.
 The existing database can remain in place.
 
-The demo verification flow accepts only the exact downloadable synthetic
-samples. A request stores sample identifiers, status and review notes. Actual
-CNIC or selfie images are rejected. Approval records a demo review only; a
-selfie-only submission does not establish government identity. Rejected
-accounts can submit again from **Verification** after verifying email.
+### Identity evidence and email settings
+
+**Synthetic mode is the default.** Use the test-image buttons on the identity step. The server accepts only its supplied synthetic samples. Sign-up still checks the female CNIC format. Use fictional account details in tests.
+
+Enable real documents only in a controlled HTTPS deployment after agreeing on consent, access, and retention with the project owner. Set `SHE_KYC_MODE=real`, a separate Base64-encoded 32-byte `SHE_KYC_DOCUMENT_KEY` (generate it with `openssl rand -base64 32`), and `SHE_KYC_REVIEWERS` to a comma-separated allowlist of existing administrators or reviewers. Keep secure cookies enabled. Provide HTTPS through the app or a trusted reverse proxy. The application requires consent and accepts one JPEG or PNG per field, up to 2 MB each.
+
+Uploads are processed in memory, re-encoded without uploaded metadata, and stored encrypted in TiDB. Access to real images is limited to allowlisted administrative users and audited. Owners can delete their images from **Verification** after confirming their password. Allowlisted reviewers can also erase them. Documents expire after seven days and are purged by the running application. If images are erased while a review is pending, the applicant can submit again. If you operate database backups, apply an appropriate separate retention policy to their encrypted copies. Preserve the document key securely while unexpired images still need review.
+
+The review is manual. The application makes no NADRA verification claim, and a selfie alone does not establish government identity. Verified users see their email status on **Verification**. To change an email, open **Account settings**, confirm the current password, and verify the new address with OTP. Use the existing `SHE_SMTP_*` variables for Gmail or a compatible STARTTLS provider.
 
 ### Runtime and tests
 
@@ -114,9 +116,7 @@ Docker includes FFmpeg and serves the app on port 3000 behind an HTTPS proxy.
 Videos are transcoded to streaming MP4 and stored in bounded TiDB chunks.
 Media endpoints enforce the same access rules as photos, including byte-range
 requests. New photos include smaller feed previews and preserve the full
-rendered original; legacy photos still work. Message threads are accessible
-only to their participants. Sending to a private account requires an accepted
-follow. Blocking hides the thread from both participants.
+rendered original; legacy photos still work. Private account access rules continue to protect posts and media.
 
 Run `./mvnw verify` for Java tests. The JDBC integration tests require
 `SHE_RUN_DB_TESTS=true` and an isolated TiDB database. The browser suite
@@ -137,3 +137,10 @@ npm install --no-save --package-lock=false playwright
 npx playwright install chromium
 node test/browser-smoke.cjs
 ```
+
+For a real-mode regression on an isolated test database, start the app with a
+locally trusted HTTPS certificate, secure cookies, and the test reviewer on the
+real-document allowlist. Set `SHE_TEST_HTTPS_URL` and `SHE_TEST_CA` (the path to the
+test CA certificate), then run `python3 test/real-kyc-smoke.py` with the same test
+mail directory and administrator/reviewer credentials. This script uploads only
+the supplied fictional fixtures.

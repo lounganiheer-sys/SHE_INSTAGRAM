@@ -5,6 +5,7 @@ const toast = document.querySelector('#toast');
 const logo = '<span class="logo"><span class="mark" aria-hidden="true">S</span>She Instagram</span>';
 let csrf;
 let user;
+let identityConfig;
 let noticeTimer;
 let viewId = 0;
 let objectUrls = [];
@@ -121,7 +122,7 @@ function signupWizard() {
     <h1>Join the community.</h1><div data-wizard></div><p class="auth-switch">Already have an account? <a href="#login">Log in</a></p>
   </div></section></main>`;
   const root = app.querySelector('[data-wizard]');
-  const steps = ['Email', 'Details', 'Samples', 'Submit', 'Status'];
+  const steps = ['Email', 'Details', 'Identity', 'Submit', 'Status'];
   let email;
   let details;
   let samples;
@@ -153,31 +154,33 @@ function signupWizard() {
   function detailsForm() {
     const form = stage(1, 'Your account details', `<label>Full name<input name="fullName" autocomplete="name" required maxlength="120"></label>
       <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+"></label>
-      <label>Demo CNIC<input name="cnic" inputmode="numeric" required minlength="13" maxlength="16">
-       <small>Use a fictional number starting with 0 and ending in an even digit, such as 00000-0000000-2.</small></label>
-      ${passwordField('Password', 'password', true)}${passwordField('Confirm password', 'confirm', true)}`, 'Continue to samples');
+      <label>CNIC Number<input name="cnic" inputmode="numeric" required minlength="13" maxlength="15">
+       <small>${identityConfig.real ? 'Enter the number on your CNIC.' : 'Use fictional identity details in test mode.'}</small></label>
+      ${passwordField('Password', 'password', true)}${passwordField('Confirm password', 'confirm', true)}`, 'Continue to Identity Verification');
     formAction(form, data => {
       if (data.get('password') !== data.get('confirm')) throw new Error('Passwords do not match.');
-      if (!/^0[0-9]{11}[02468]$/.test(String(data.get('cnic')).replaceAll('-', ''))) throw new Error('Enter a valid fictional CNIC.');
+      if (!/^(?:[0-9]{13}|[0-9]{5}-[0-9]{7}-[0-9])$/.test(String(data.get('cnic')).trim())) throw new Error('Enter a valid CNIC number.');
       data.delete('confirm');
       details = data;
-      sampleForm();
+      identityForm();
     });
   }
-  function sampleForm() {
-    const form = stage(2, 'Upload demo evidence', sampleFields(), 'Review submission');
+  function identityForm() {
+    const form = stage(2, 'Identity verification', evidenceFields(), 'Review submission');
+    const uploads = wireEvidence(form);
     formAction(form, async data => {
-      await validateSamples(data);
+      for (const [slot, file] of uploads) data.set(slot, file);
+      await validateEvidence(data);
       samples = data;
       const summary = stage(3, 'Submit for manual review',
-        `<p>Email verified for ${esc(email)}. Only authorized reviewers can see your sample submission.</p>
-         <p>Approval is a university-demo review. A sample selfie does not prove government identity.</p>
-         <button type="button" data-back>Back to samples</button>`, 'Create account and submit');
-      onClick(summary, '[data-back]', sampleForm);
+        `<p>Email verified for ${esc(email)}. Only authorized reviewers can see your identity submission.</p>
+         <p>Approval is a manual review. A selfie alone does not establish government identity.</p>
+         <button type="button" data-back>Back to identity verification</button>`, 'Create account and submit');
+      onClick(summary, '[data-back]', identityForm);
       formAction(summary, async () => {
         const payload = new FormData();
         for (const [key, value] of details) payload.append(key, value);
-        for (const [key, value] of samples) if (value.size) payload.append(key, value);
+        await addEvidence(samples, payload);
         payload.append('email', email);
         const result = await api('/signup', {method: 'POST', data: payload});
         await refreshSession();
@@ -197,29 +200,93 @@ function wirePasswords(root) {
     button.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} password`);
   });
 }
-function sampleFields() {
-  const samples = [['selfie','selfie','Sample selfie'], ['front','cnic-front','Sample CNIC front'], ['back','cnic-back','Sample CNIC back']];
-  return `<p>Upload the supplied sample selfie, both sides of the sample CNIC, or all three. Real selfies and identity documents are rejected.</p>
-    ${samples.map(([name, file, label]) => `<div class="sample-field"><a href="/samples/${file}.png" download>Download ${label.toLowerCase()}</a>
-    <label>${label}<input name="${name}" type="file" accept="image/png"></label></div>`).join('')}`;
+const evidenceSlots = [['selfie','selfie','Selfie'], ['front','cnic-front','CNIC front'], ['back','cnic-back','CNIC back']];
+function evidenceFields() {
+  return `<p>Provide a selfie, both sides of the CNIC, or all three. This is a manual review.</p>
+    ${identityConfig.real ? `<p>Authorized reviewers can see the encrypted images for up to seven days. You can delete them sooner from Verification.</p>
+    <label class="check"><input type="checkbox" name="consent" value="${esc(identityConfig.consent)}" required>
+    I consent to encrypted storage and manual review of these images.</label>` : '<p>Test mode uses synthetic images. Use the test-image buttons and keep real documents private.</p>'}
+    ${evidenceSlots.map(([slot, , label]) => `<div class="sample-field" data-slot="${slot}">
+      <label>${label}<input name="${slot}" type="file" accept="image/jpeg,image/png"${identityConfig.real ? '' : ' hidden'}></label>
+      ${identityConfig.real ? '' : `<button type="button" data-test-image>Use ${label.toLowerCase()} test image</button>`}
+      <div class="identity-image" hidden><img alt="${label} preview"><button type="button" data-remove aria-label="Remove ${label}">×</button></div>
+    </div>`).join('')}`;
 }
-async function validateSamples(data) {
+function wireEvidence(form) {
+  const files = new Map();
+  for (const [slot, sample] of evidenceSlots) {
+    const row = form.querySelector(`[data-slot="${slot}"]`);
+    const input = row.querySelector('input');
+    const preview = row.querySelector('.identity-image');
+    const image = preview.querySelector('img');
+    function show(file) {
+      if (image.hasAttribute('src')) URL.revokeObjectURL(image.src);
+      image.removeAttribute('src');
+      files.delete(slot);
+      preview.hidden = true;
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024 || !['image/jpeg','image/png'].includes(file.type)) {
+        input.value = '';
+        flash('Choose one JPEG or PNG image up to 2 MB.');
+        return;
+      }
+      const source = URL.createObjectURL(file);
+      objectUrls.push(source);
+      files.set(slot, file);
+      image.src = source;
+      preview.hidden = false;
+    }
+    input.addEventListener('change', () => show(input.files[0]));
+    onClick(row, '[data-remove]', () => { input.value = ''; show(null); });
+    onClick(row, '[data-test-image]', async () => {
+      const response = await fetch(`/samples/${sample}.png`);
+      if (!response.ok) throw new Error('Test image is unavailable.');
+      show(new File([await response.blob()], `${sample}.png`, {type:'image/png'}));
+    });
+  }
+  return files;
+}
+async function validateEvidence(data) {
   const selfie = !!data.get('selfie')?.size;
   const front = !!data.get('front')?.size;
   const back = !!data.get('back')?.size;
-  if (front !== back || !selfie && !front) throw new Error('Choose a sample selfie or both sides of the sample CNIC.');
-  for (const [field, sample] of [['selfie','selfie'], ['front','cnic-front'], ['back','cnic-back']]) {
-    const file = data.get(field);
+  if (front !== back || !selfie && !front) throw new Error('Choose a selfie or both sides of the CNIC.');
+  if (identityConfig.real) {
+    if (data.get('consent') !== identityConfig.consent) throw new Error('Confirm consent before uploading.');
+    return;
+  }
+  for (const [slot,sample] of evidenceSlots) {
+    const file = data.get(slot);
     if (!file?.size) continue;
-    if (file.size > 64000) throw new Error('Choose only the downloadable demo samples.');
-    const response = await fetch(`/samples/${sample}.png`);
-    if (!response.ok) throw new Error('Could not check the selected sample.');
-    const expected = new Uint8Array(await response.arrayBuffer());
+    const result = await fetch(`/samples/${sample}.png`);
+    if (!result.ok) throw new Error('Could not check the test image.');
+    const expected = new Uint8Array(await result.arrayBuffer());
     const received = new Uint8Array(await file.arrayBuffer());
-    if (expected.length !== received.length || !expected.every((byte, index) => byte === received[index])) {
-      throw new Error('Choose only the downloadable demo samples.');
+    if (expected.length !== received.length || !expected.every((byte,index) => byte === received[index])) {
+      throw new Error('Use only the supplied test images.');
     }
   }
+}
+async function addEvidence(data, payload) {
+  if (!identityConfig.real) {
+    for (const [slot] of evidenceSlots) if (data.get(slot)?.size) payload.set(slot, data.get(slot));
+    return;
+  }
+  await api('/verification/draft', {method:'DELETE'});
+  try {
+    for (const [slot] of evidenceSlots) {
+      const file = data.get(slot);
+      if (!file?.size) continue;
+      const response = await fetch(`/api/verification/draft/${slot}`, {method:'PUT',
+        headers:{'Content-Type':'application/octet-stream','X-CSRF-Token':csrf,'X-KYC-Consent':identityConfig.consent},
+        body:file});
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message || 'Identity upload failed.');
+    }
+  } catch (error) {
+    await api('/verification/draft', {method:'DELETE'}).catch(() => {});
+    throw error;
+  }
+  payload.set('consent',identityConfig.consent);
 }
 async function verificationPage(root) {
   const current = await api('/verification');
@@ -228,23 +295,45 @@ async function verificationPage(root) {
     <div class="row between wrap"><h2>Review status</h2><strong class="status">${esc(current.status)}</strong></div>
     <p>${current.emailVerified ? 'Email verified' : 'Email unverified'} · ${esc(current.email)}</p>
     ${current.reason ? `<p>${esc(current.reason)}</p>` : ''}
-    <p class="muted">Reviews use synthetic evidence for the university demo. They do not verify government identity.</p>
+    <p class="muted">Reviews are manual and do not verify government identity. A selfie alone does not establish identity.</p>
     <button type="button" data-refresh-status>Refresh status</button></section>
     ${current.emailVerified && ['Unverified','Rejected'].includes(current.status) ? `<form class="card panel stack" data-resubmit>
-      <h2>${current.status === 'Rejected' ? 'Resubmit evidence' : 'Submit evidence'}</h2>${sampleFields()}
+      <h2>${current.status === 'Rejected' ? 'Resubmit evidence' : 'Submit evidence'}</h2>${evidenceFields()}
       <div class="form-error" role="alert" hidden></div><button type="submit" class="primary">Submit for review</button></form>` : ''}
-    <section class="card panel stack" data-email-settings></section></div>`;
+    ${current.emailVerified ? '' : '<a class="button outline" href="#email-settings">Verify email in account settings</a>'}
+    ${current.documentsAvailable ? `<form class="card panel stack" data-erase-documents><h2>Delete identity images</h2>
+      <p>Delete the stored images. A pending request will be closed so you can resubmit.</p>
+      ${passwordField('Current password', 'password')}<div class="form-error" role="alert" hidden></div>
+      <button type="submit" class="outline danger">Delete identity images</button></form>` : ''}</div>`;
   onClick(root, '[data-refresh-status]', render);
   const resubmit = root.querySelector('[data-resubmit]');
-  if (resubmit) formAction(resubmit, async data => {
-    await validateSamples(data);
-    for (const name of ['selfie','front','back']) if (!data.get(name).size) data.delete(name);
-    await api('/verification', {method: 'POST', data});
-    render();
-  });
+  if (resubmit) {
+    const uploads = wireEvidence(resubmit);
+    formAction(resubmit, async data => {
+      for (const [slot, file] of uploads) data.set(slot, file);
+      await validateEvidence(data);
+      const payload = new FormData();
+      await addEvidence(data, payload);
+      await api('/verification', {method: 'POST', data: payload});
+      render();
+    });
+  }
+  const erase = root.querySelector('[data-erase-documents]');
+  if (erase) {
+    wirePasswords(erase);
+    formAction(erase, data => confirmAction('Delete identity images?', 'This permanently removes your stored images from the application.', async () => {
+      await api('/verification/documents', {method:'DELETE', data:Object.fromEntries(data)});
+      render();
+    }));
+  }
+}
+async function emailSettings(root) {
+  const current = await api('/verification');
+  if (!root.isConnected) return;
+  root.innerHTML = `${head('Account settings')}<section class="card panel stack" data-email-settings></section>`;
   const section = root.querySelector('[data-email-settings]');
-  section.innerHTML = `<h2>Verify or change email</h2><form class="stack">
-    <label>Email<input name="email" type="email" value="${esc(current.email)}" required maxlength="160"></label>
+  section.innerHTML = `<h2>${current.emailVerified ? 'Change email' : 'Verify email'}</h2><form class="stack">
+    <label>Email<input name="email" type="email" value="${current.emailVerified ? '' : esc(current.email)}" required maxlength="160" ></label>
     ${passwordField('Current password', 'password')}
     <div class="form-error" role="alert" hidden></div><button type="submit" class="primary">Send code</button></form>`;
   wirePasswords(section);
@@ -266,45 +355,6 @@ async function verificationPage(root) {
     });
   });
 }
-async function messaging(root, id, initialRecipient) {
-  root.innerHTML = `${head('Messages')}<div class="stack"><form class="card panel search-form">
-    <input name="recipient" aria-label="Recipient username" placeholder="Username" required pattern="[A-Za-z0-9_]{3,30}">
-    <button type="submit" class="primary">New message</button></form>
-    <div class="stack" data-conversations></div><section class="card panel stack" data-conversation hidden></section></div>`;
-  const threads = root.querySelector('[data-conversations]');
-  formAction(root.querySelector('form'), data => go(`write/${url(data.get('recipient'))}`));
-  const conversation = root.querySelector('[data-conversation]');
-  let recipient = initialRecipient;
-  if (id || recipient) {
-    conversation.hidden = false;
-    const history = id ? await api(`/messages/${url(id)}`) : {other: recipient, messages: []};
-    recipient = history.other;
-    conversation.innerHTML = `<h2>@${esc(recipient)}</h2><div class="stack message-history"></div>
-      <form class="stack"><label>Message<textarea name="text" required maxlength="2000"></textarea></label>
-      <div class="form-error" role="alert" hidden></div><button type="submit" class="primary">Send message</button></form>`;
-    const list = conversation.querySelector('.message-history');
-    const draw = messages => messages.slice().reverse().map(message => `<article class="message ${message.sender === user ? 'message-mine' : ''}">
-      <small>@${esc(message.sender)} · ${esc(formattedDate(message.sentAt))}</small><p>${esc(message.body)}</p></article>`).join('');
-    list.innerHTML = draw(history.messages);
-    let offset = history.messages.length;
-    if (id && offset === 30) {
-      list.insertAdjacentHTML('beforebegin', '<button type="button" data-older>Older messages</button>');
-      onClick(conversation, '[data-older]', async button => {
-        const older = await api(`/messages/${url(id)}?offset=${offset}`);
-        list.insertAdjacentHTML('afterbegin', draw(older.messages));
-        offset += older.messages.length;
-        if (older.messages.length < 30) button.remove();
-      });
-    }
-    formAction(conversation.querySelector('form'), async data => {
-      const sent = await api(`/messages/to/${url(recipient)}`, {method: 'POST', data: {text: data.get('text')}});
-      go(`messages/${url(sent.id)}`);
-    });
-  }
-  await paged(threads, '/messages', 30, thread => threads.insertAdjacentHTML('beforeend',
-    `<a class="person-row row between" href="#messages/${url(thread.id)}"><strong>@${esc(thread.other)}</strong>
-    <small>${esc(formattedDate(thread.updatedAt))}</small></a>`), id || recipient ? '' : empty('No conversations yet','Start a message from a profile or enter a username.'));
-}
 function avatar(person, large = false) {
   const name = person.fullName || person.username;
   const size = large ? ' large' : '';
@@ -323,7 +373,7 @@ function empty(title, text, action = '') {
 }
 function layout(page) {
   const nav = [['feed', '⌂', 'Home'], ['explore', '⌕', 'Explore'], ['notifications', '♧', 'Notifications'],
-    ['messages', '✉', 'Messages'], ['verification', '✓', 'Verification'], ['reports', '⚐', 'Review reports'], [`profile/${url(user)}`, '◉', 'My profile']];
+    ['verification', '✓', 'Verification'], ['reports', '⚐', 'Review reports'], [`profile/${url(user)}`, '◉', 'My profile']];
   const link = ([href, icon, label]) => `<a class="nav-link" href="#${href}" ${href === page ? 'aria-current="page"' : ''}>
     <span class="nav-icon" aria-hidden="true">${icon}</span>${label}</a>`;
   app.innerHTML = `<div class="workspace"><aside class="sidebar"><div class="sidebar-inner"><a href="#feed">${logo}</a>
@@ -531,9 +581,9 @@ async function profile(root, username) {
       <span class="muted">@${esc(person.username)}${person.isPrivate ? ' · Private' : ''}</span></div></div>
     ${profile.bio ? `<p class="profile-bio">${esc(profile.bio)}</p>` : ''}
     <div class="row wrap">${canView ? `<span><b>${profile.posts}</b> posts</span>` : ''}<span><b>${profile.followers}</b> followers</span><span><b>${profile.following}</b> following</span></div>
-    <div class="row wrap">${mine ? '<a class="button primary" href="#edit">Edit profile</a><a class="button outline" href="#blocks">Blocked accounts</a>'
+    <div class="row wrap">${mine ? '<a class="button primary" href="#edit">Edit profile</a><a class="button outline" href="#email-settings">Account settings</a><a class="button outline" href="#blocks">Blocked accounts</a>'
       : `<button class="primary" type="button" data-follow>${relationship === 'following' ? 'Unfollow' : relationship === 'pending' ? 'Cancel request' : person.isPrivate ? 'Request to follow' : 'Follow'}</button>
-      <button class="outline" type="button" data-block>Block</button>${canView ? `<a class="button outline" href="#write/${url(username)}">Message</a>` : ''} `}</div></div>
+      <button class="outline" type="button" data-block>Block</button> `}</div></div>
     <div class="stack" data-posts></div></div>`;
   onClick(root, '[data-follow]', async () => {
     await api(`${endpoint}/follow`, {method: 'PUT', data: {value: relationship === 'none'}});
@@ -683,9 +733,7 @@ async function render() {
     if (current.startsWith('profile/')) await profile(root, decodeURIComponent(current.slice(8)));
     else if (current === 'explore') await explore(root);
     else if (current === 'new') compose(root);
-    else if (current === 'messages') await messaging(root);
-    else if (current.startsWith('messages/')) await messaging(root, decodeURIComponent(current.slice(9)));
-    else if (current.startsWith('write/')) await messaging(root, null, decodeURIComponent(current.slice(6)));
+    else if (current === 'email-settings') await emailSettings(root);
     else if (current === 'verification') await verificationPage(root);
     else if (current === 'notifications') await notifications(root);
     else if (current === 'reports') await reports(root);
@@ -703,6 +751,7 @@ window.addEventListener('hashchange', () => {
 });
 try {
   await refreshSession();
+  identityConfig = await api('/verification/config');
   await render();
 } catch (error) {
   app.innerHTML = `<main class="content">${empty('Could not connect', error.message, '<a class="button" href="/">Try again</a>')}</main>`;

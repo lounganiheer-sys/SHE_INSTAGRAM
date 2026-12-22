@@ -174,10 +174,12 @@ dialog code { overflow-wrap: anywhere; user-select: all; background: var(--pale)
 .video { background: #251821; }
 .video video { display: block; width: 100%; max-height: 650px; aspect-ratio: 16/9; }
 .comment-children:not(:empty) { margin: .3rem 0 .3rem clamp(.3rem, 3vw, 1rem); padding-left: .45rem; border-left: 2px solid var(--line); }
-.message-history { padding: .25rem; max-height: 55vh; overflow: auto; }
-.message { background: var(--pale); border-radius: 12px; padding: .5rem .75rem; max-width: 90%; overflow-wrap: anywhere; white-space: pre-wrap; }
-.message-mine { background: #fff0f4; margin-left: auto; }
 .admin-shell { margin: 2rem auto; max-width: 960px; padding: 1rem; }
 .admin-tabs { margin-bottom: 1rem; }
 .admin-login { max-width: 480px; margin: 2rem auto; }
 #admin-alert:not(:empty) { margin: 0 0 1rem; padding: .75rem; background: #ffeeef; color: #9c163e; border-radius: 10px; }
+
+.identity-image { position: relative; width: fit-content; max-width: 100%; }
+.identity-image img { display: block; max-width: 100%; max-height: 160px; border-radius: 8px; }
+.identity-image button { position: absolute; top: .3rem; right: .3rem; min-width: 2rem; min-height: 2rem;
+  padding: 0 .4rem; background: #fff; color: var(--plum); box-shadow: 0 1px 6px #37192c50; font-size: 1.25rem; }
