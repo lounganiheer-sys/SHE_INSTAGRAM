@@ -127,3 +127,5 @@ These queries do not modify, insert or delete any records. Password hashes, CNIC
 - **AZKAA:** GUI design improvements, MySQL database integration, Render cloud deployment, public hosting configuration, and handwritten Use Case Diagram.
 
 - **ALMAS:** Photo and carousel post module responsibilities (Post.java, PhotoPost.java, CarouselPost.java), Sequence Diagram and Class Diagram preparation.
+
+- - **DANISH:** Notification module responsibilities (Notification.java, LikeNotification.java, FollowNotification.java), including inheritance and notification behavior.
