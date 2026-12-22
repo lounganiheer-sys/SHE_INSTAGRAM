@@ -25,17 +25,17 @@ class WebSecurity extends OncePerRequestFilter {
                 + "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
         if (request.getServletPath().startsWith("/api/")) {
             response.setHeader("Cache-Control", "no-store");
-            if (!SAFE_METHODS.contains(request.getMethod())) {
-                HttpSession session = request.getSession(false);
-                String expected = session == null ? null : (String) session.getAttribute("csrf");
-                String supplied = request.getHeader("X-CSRF-Token");
-                if (expected == null || supplied == null || !MessageDigest.isEqual(
+        }
+        if (!SAFE_METHODS.contains(request.getMethod())) {
+            HttpSession session = request.getSession(false);
+            String expected = session == null ? null : (String) session.getAttribute("csrf");
+            String supplied = request.getHeader("X-CSRF-Token");
+            if (expected == null || supplied == null || !MessageDigest.isEqual(
                         expected.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))) {
-                    response.setStatus(403);
-                    response.setContentType("application/json");
-                    response.getWriter().write("{\"message\":\"Your session changed. Reload the page and try again.\"}");
-                    return;
-                }
+                response.setStatus(403);
+                response.setContentType("application/json");
+                response.getWriter().write("{\"message\":\"Your session changed. Reload the page and try again.\"}");
+                return;
             }
         }
         chain.doFilter(request, response);

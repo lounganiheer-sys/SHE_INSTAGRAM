@@ -39,14 +39,15 @@ class Accounts {
         this.key = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
-    Registration signup(Signup signup) {
+    @Transactional
+    public Registration signup(Signup signup, Verification.Evidence evidence, Verification verification) {
         String name = Checks.text(signup.fullName(), 1, 120, "Full name");
         String username = Checks.text(signup.username(), 3, 30, "Username").toLowerCase(Locale.ROOT);
         if (!username.matches("[a-z0-9_]+")) throw Checks.bad("Use only letters, numbers, and underscores in the username.");
         String email = email(signup.email());
         String cnic = Checks.text(signup.cnic(), 13, 16, "CNIC").replace("-", "");
-        if (!desktopRules.isValidFemaleCnic(cnic) || !cnic.matches("[0-9]{13}")) {
-            throw Checks.bad("Enter a 13-digit CNIC ending in an even digit.");
+        if (!desktopRules.isValidFemaleCnic(cnic) || !cnic.matches("0[0-9]{12}")) {
+            throw Checks.bad("Enter a fictional 13-digit CNIC starting with 0 and ending in an even digit.");
         }
         String recovery = token();
         try {
@@ -58,6 +59,8 @@ class Accounts {
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "That username, email, or CNIC is already registered.");
         }
+        db.update("INSERT INTO web_account_state(username,email_verified) VALUES (?,TRUE)", username);
+        verification.submit(username, evidence);
         return new Registration(new Account(username, 0), recovery);
     }
 
@@ -69,7 +72,8 @@ class Accounts {
         String column = digits.matches("[0-9]{13}") ? "cnic_digest" : id.contains("@") ? "email" : "username";
         String lookup = column.equals("cnic_digest") ? digest("cnic", digits) : id;
         // A numeric username can also be entered as its email address.
-        Credentials found = db.query("SELECT username,password_hash,auth_version FROM web_users WHERE " + column + "=?",
+        Credentials found = db.query("SELECT username,password_hash,auth_version FROM web_users u WHERE " + column
+                        + "=? AND NOT EXISTS (SELECT 1 FROM web_account_state s WHERE s.username=u.username AND s.suspended)",
                 (rs, row) -> new Credentials(rs.getString(1), rs.getString(2), rs.getInt(3)), lookup)
                 .stream().findFirst().orElse(null);
         boolean verified = PasswordUtil.verifyPassword(candidate, found == null ? dummyHash : found.hash());
@@ -93,13 +97,34 @@ class Accounts {
 
     boolean valid(Account account) {
         return account != null && db.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM web_users WHERE username=? AND auth_version=?)
+            SELECT EXISTS(SELECT 1 FROM web_users u WHERE username=? AND auth_version=?
+              AND NOT EXISTS(SELECT 1 FROM web_account_state s WHERE s.username=u.username AND s.suspended))
             """, Boolean.class, account.username(), account.version());
     }
 
-    void delete(Account account, String password) {
-        String hash = db.queryForObject("SELECT password_hash FROM web_users WHERE username=?", String.class, account.username());
+    void confirm(Account account, String password) {
+        String hash = db.query("SELECT password_hash FROM web_users WHERE username=? AND auth_version=?",
+                (rs, row) -> rs.getString(1), account.username(), account.version()).stream().findFirst().orElse(dummyHash);
         if (password == null || password.length() > 128 || !PasswordUtil.verifyPassword(password, hash)) throw unauthorized();
+    }
+
+    @Transactional
+    public Account changeEmail(Account account, String verifiedEmail) {
+        try {
+            if (db.update("UPDATE web_users SET email=?,auth_version=auth_version+1 WHERE username=? AND auth_version=?",
+                    verifiedEmail, account.username(), account.version()) != 1) throw unauthorized();
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That email address is already registered.");
+        }
+        db.update("""
+            INSERT INTO web_account_state(username,email_verified) VALUES (?,TRUE)
+            ON DUPLICATE KEY UPDATE email_verified=TRUE
+            """, account.username());
+        return new Account(account.username(), account.version()+1);
+    }
+
+    void delete(Account account, String password) {
+        confirm(account, password);
         if (db.update("DELETE FROM web_users WHERE username=? AND auth_version=?", account.username(), account.version()) == 0) {
             throw unauthorized();
         }
@@ -118,13 +143,13 @@ class Accounts {
         return password;
     }
 
-    private static String email(String raw) {
+    static String email(String raw) {
         String email = Checks.text(raw, 3, 160, "Email").toLowerCase(Locale.ROOT);
         if (!email.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) throw Checks.bad("Enter a valid email address.");
         return email;
     }
 
-    private String digest(String purpose, String value) {
+    String digest(String purpose, String value) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(key);

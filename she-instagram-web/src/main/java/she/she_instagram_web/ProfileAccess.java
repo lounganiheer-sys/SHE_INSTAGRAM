@@ -17,7 +17,10 @@ class ProfileAccess {
     }
 
     boolean separated(String viewer, String target) {
-        return blocks(viewer, target) || blocks(target, viewer);
+        return exists("""
+            SELECT EXISTS(SELECT 1 FROM web_blocks WHERE
+            (blocker=? AND blocked=?) OR (blocker=? AND blocked=?))
+            """, viewer, target, target, viewer);
     }
 
     boolean canView(String viewer, String target) {

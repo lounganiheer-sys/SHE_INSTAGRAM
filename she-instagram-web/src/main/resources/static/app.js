@@ -84,18 +84,14 @@ function passwordField(label, name, newPassword = false) {
     <button type="button" class="text-button" aria-label="Show ${label.toLowerCase()}" data-password>Show</button></span></label>`;
 }
 function auth(page) {
-  const signup = page === 'signup';
+  if (page === 'signup') { signupWizard(); return; }
   const recover = page === 'recover';
-  const title = signup ? 'Join the community.' : recover ? 'Recover your account.' : 'Welcome back.';
-  const intro = signup ? 'Create an account to share photos with friends.'
-    : recover ? 'Use the recovery key you saved when you joined.' : 'Sign in to see what your friends are sharing.';
+  const title = recover ? 'Recover your account.' : 'Welcome back.';
+  const intro = recover ? 'Use the recovery key you saved when you joined.' : 'Sign in to see what your friends are sharing.';
   const contact = `<label>Email<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required maxlength="160"></label>
-    <label>CNIC or B-Form<input name="cnic" autocomplete="off" placeholder="13 digits" inputmode="numeric" required minlength="13" maxlength="16">${signup ? '<small>Use a 13-digit number ending in an even digit.</small>' : ''}</label>`;
+    <label>CNIC or B-Form<input name="cnic" autocomplete="off" placeholder="13 digits" inputmode="numeric" required minlength="13" maxlength="16"></label>`;
   let fields;
-  if (signup) fields = `<label>Full name<input name="fullName" autocomplete="name" placeholder="Your name" required maxlength="120"></label>
-    <label>Username<input name="username" autocomplete="username" placeholder="Choose a username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+"></label>
-    ${contact}${passwordField('Password', 'password', true)}${passwordField('Confirm password', 'confirm', true)}`;
-  else if (recover) fields = `${contact}<label>Recovery key<input name="recoveryKey" autocomplete="off" required maxlength="80"></label>
+  if (recover) fields = `${contact}<label>Recovery key<input name="recoveryKey" autocomplete="off" required maxlength="80"></label>
     ${passwordField('New password', 'password', true)}${passwordField('Confirm password', 'confirm', true)}`;
   else fields = `<label>Username, email, or CNIC<input name="identifier" autocomplete="username" placeholder="Enter your username, email, or CNIC" required maxlength="160"></label>
     ${passwordField('Password', 'password')}<a class="auth-reset" href="#recover">Forgot password?</a>`;
@@ -104,26 +100,210 @@ function auth(page) {
   </aside><section class="auth-side"><div class="auth-box"><div class="mobile-logo">${logo}</div>
     <h1>${title}</h1><p class="auth-intro">${intro}</p>
     <form class="auth-form">${fields}<div class="form-error" role="alert" hidden></div>
-    <button class="primary" type="submit">${signup ? 'Create account' : recover ? 'Reset password' : 'Log in'}</button></form>
-    <p class="auth-switch">${signup ? 'Already have an account? <a href="#login">Log in</a>'
-      : recover ? '<a href="#login">Back to login</a>' : 'New to She Instagram? <a href="#signup">Create an account</a>'}</p>
+    <button class="primary" type="submit">${recover ? 'Reset password' : 'Log in'}</button></form>
+    <p class="auth-switch">${recover ? '<a href="#login">Back to login</a>' : 'New to She Instagram? <a href="#signup">Create an account</a>'}</p>
   </div></section></main>`;
-  onClick(app, '[data-password]', button => {
-    const input = button.previousElementSibling;
-    input.type = input.type === 'password' ? 'text' : 'password';
-    const visible = input.type === 'text';
-    button.textContent = visible ? 'Hide' : 'Show';
-    button.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} password`);
-  });
+  wirePasswords(app);
   formAction(app.querySelector('form'), async data => {
     const input = Object.fromEntries(data);
-    if ((signup || recover) && input.confirm !== input.password) throw new Error('Passwords do not match.');
+    if (recover && input.confirm !== input.password) throw new Error('Passwords do not match.');
     delete input.confirm;
-    const result = await api(`/${signup ? 'signup' : recover ? 'recover' : 'login'}`, {method: 'POST', data: input});
+    const result = await api(`/${recover ? 'recover' : 'login'}`, {method: 'POST', data: input});
     await refreshSession();
     go(recover ? 'login' : 'feed');
     if (result.recoveryKey) showKey(result.recoveryKey);
   });
+}
+function signupWizard() {
+  app.innerHTML = `<main class="auth"><aside class="editorial" aria-label="Two friends laughing together">
+    ${logo}<div><h2>A photo community<br><em>for women.</em></h2></div>
+  </aside><section class="auth-side"><div class="auth-box wizard"><div class="mobile-logo">${logo}</div>
+    <h1>Join the community.</h1><div data-wizard></div><p class="auth-switch">Already have an account? <a href="#login">Log in</a></p>
+  </div></section></main>`;
+  const root = app.querySelector('[data-wizard]');
+  const steps = ['Email', 'Details', 'Samples', 'Submit', 'Status'];
+  let email;
+  let details;
+  let samples;
+  function stage(index, title, body, submit) {
+    root.innerHTML = `<ol class="verification-steps">${steps.map((value, i) => `<li ${i === index ? 'aria-current="step"' : ''}>${value}</li>`).join('')}</ol>
+      <form class="auth-form"><h2>${title}</h2>${body}<div class="form-error" role="alert" hidden></div>
+      <button class="primary" type="submit">${submit}</button></form>`;
+    wirePasswords(root);
+    return root.querySelector('form');
+  }
+  const emailForm = () => formAction(stage(0, 'Verify your email',
+    '<label>Email<input name="email" type="email" autocomplete="email" required maxlength="160"></label>', 'Send code'), async data => {
+      email = data.get('email');
+      await api('/email/start', {method: 'POST', data: {email}});
+      codeForm();
+    });
+  function codeForm() {
+    const form = stage(0, 'Enter your code', `<p>We sent a six-digit code to ${esc(email)}.</p>
+      <label>Verification code<input name="code" required autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}"></label>
+      <div class="row wrap"><button type="button" data-resend>Resend code</button><button type="button" data-change>Change email</button></div>`, 'Verify email');
+    onClick(form, '[data-resend]', async () => { await api('/email/start', {method: 'POST', data: {email}}); flash('New code sent.'); });
+    onClick(form, '[data-change]', emailForm);
+    formAction(form, async data => {
+      const result = await api('/email/verify', {method: 'POST', data: {code: data.get('code')}});
+      email = result.email;
+      detailsForm();
+    });
+  }
+  function detailsForm() {
+    const form = stage(1, 'Your account details', `<label>Full name<input name="fullName" autocomplete="name" required maxlength="120"></label>
+      <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+"></label>
+      <label>Demo CNIC<input name="cnic" inputmode="numeric" required minlength="13" maxlength="16">
+       <small>Use a fictional number starting with 0 and ending in an even digit, such as 00000-0000000-2.</small></label>
+      ${passwordField('Password', 'password', true)}${passwordField('Confirm password', 'confirm', true)}`, 'Continue to samples');
+    formAction(form, data => {
+      if (data.get('password') !== data.get('confirm')) throw new Error('Passwords do not match.');
+      if (!/^0[0-9]{11}[02468]$/.test(String(data.get('cnic')).replaceAll('-', ''))) throw new Error('Enter a valid fictional CNIC.');
+      data.delete('confirm');
+      details = data;
+      sampleForm();
+    });
+  }
+  function sampleForm() {
+    const form = stage(2, 'Upload demo evidence', sampleFields(), 'Review submission');
+    formAction(form, async data => {
+      await validateSamples(data);
+      samples = data;
+      const summary = stage(3, 'Submit for manual review',
+        `<p>Email verified for ${esc(email)}. Only authorized reviewers can see your sample submission.</p>
+         <p>Approval is a university-demo review. A sample selfie does not prove government identity.</p>
+         <button type="button" data-back>Back to samples</button>`, 'Create account and submit');
+      onClick(summary, '[data-back]', sampleForm);
+      formAction(summary, async () => {
+        const payload = new FormData();
+        for (const [key, value] of details) payload.append(key, value);
+        for (const [key, value] of samples) if (value.size) payload.append(key, value);
+        payload.append('email', email);
+        const result = await api('/signup', {method: 'POST', data: payload});
+        await refreshSession();
+        go('verification');
+        showKey(result.recoveryKey);
+      });
+    });
+  }
+  emailForm();
+}
+function wirePasswords(root) {
+  onClick(root, '[data-password]', button => {
+    const input = button.previousElementSibling;
+    const visible = input.type === 'password';
+    input.type = visible ? 'text' : 'password';
+    button.textContent = visible ? 'Hide' : 'Show';
+    button.setAttribute('aria-label', `${visible ? 'Hide' : 'Show'} password`);
+  });
+}
+function sampleFields() {
+  const samples = [['selfie','selfie','Sample selfie'], ['front','cnic-front','Sample CNIC front'], ['back','cnic-back','Sample CNIC back']];
+  return `<p>Upload the supplied sample selfie, both sides of the sample CNIC, or all three. Real selfies and identity documents are rejected.</p>
+    ${samples.map(([name, file, label]) => `<div class="sample-field"><a href="/samples/${file}.png" download>Download ${label.toLowerCase()}</a>
+    <label>${label}<input name="${name}" type="file" accept="image/png"></label></div>`).join('')}`;
+}
+async function validateSamples(data) {
+  const selfie = !!data.get('selfie')?.size;
+  const front = !!data.get('front')?.size;
+  const back = !!data.get('back')?.size;
+  if (front !== back || !selfie && !front) throw new Error('Choose a sample selfie or both sides of the sample CNIC.');
+  for (const [field, sample] of [['selfie','selfie'], ['front','cnic-front'], ['back','cnic-back']]) {
+    const file = data.get(field);
+    if (!file?.size) continue;
+    if (file.size > 64000) throw new Error('Choose only the downloadable demo samples.');
+    const response = await fetch(`/samples/${sample}.png`);
+    if (!response.ok) throw new Error('Could not check the selected sample.');
+    const expected = new Uint8Array(await response.arrayBuffer());
+    const received = new Uint8Array(await file.arrayBuffer());
+    if (expected.length !== received.length || !expected.every((byte, index) => byte === received[index])) {
+      throw new Error('Choose only the downloadable demo samples.');
+    }
+  }
+}
+async function verificationPage(root) {
+  const current = await api('/verification');
+  if (!root.isConnected) return;
+  root.innerHTML = `${head('Verification')}<div class="stack"><section class="card panel stack">
+    <div class="row between wrap"><h2>Review status</h2><strong class="status">${esc(current.status)}</strong></div>
+    <p>${current.emailVerified ? 'Email verified' : 'Email unverified'} · ${esc(current.email)}</p>
+    ${current.reason ? `<p>${esc(current.reason)}</p>` : ''}
+    <p class="muted">Reviews use synthetic evidence for the university demo. They do not verify government identity.</p>
+    <button type="button" data-refresh-status>Refresh status</button></section>
+    ${current.emailVerified && ['Unverified','Rejected'].includes(current.status) ? `<form class="card panel stack" data-resubmit>
+      <h2>${current.status === 'Rejected' ? 'Resubmit evidence' : 'Submit evidence'}</h2>${sampleFields()}
+      <div class="form-error" role="alert" hidden></div><button type="submit" class="primary">Submit for review</button></form>` : ''}
+    <section class="card panel stack" data-email-settings></section></div>`;
+  onClick(root, '[data-refresh-status]', render);
+  const resubmit = root.querySelector('[data-resubmit]');
+  if (resubmit) formAction(resubmit, async data => {
+    await validateSamples(data);
+    for (const name of ['selfie','front','back']) if (!data.get(name).size) data.delete(name);
+    await api('/verification', {method: 'POST', data});
+    render();
+  });
+  const section = root.querySelector('[data-email-settings]');
+  section.innerHTML = `<h2>Verify or change email</h2><form class="stack">
+    <label>Email<input name="email" type="email" value="${esc(current.email)}" required maxlength="160"></label>
+    ${passwordField('Current password', 'password')}
+    <div class="form-error" role="alert" hidden></div><button type="submit" class="primary">Send code</button></form>`;
+  wirePasswords(section);
+  formAction(section.querySelector('form'), async data => {
+    const email = data.get('email');
+    const password = data.get('password');
+    await api('/email/start', {method: 'POST', data: {email, password}});
+    section.innerHTML = `<h2>Confirm email address</h2><p>Check ${esc(email)} for your code.</p><form class="stack">
+      <label>Verification code<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" required></label>
+      <div class="form-error" role="alert" hidden></div><div class="row wrap"><button type="submit" class="primary">Verify and save</button>
+      <button type="button" data-resend>Resend code</button><button type="button" data-cancel>Cancel</button></div></form>`;
+    onClick(section, '[data-cancel]', render);
+    onClick(section, '[data-resend]', async () => { await api('/email/start', {method: 'POST', data: {email, password}}); flash('New code sent.'); });
+    formAction(section.querySelector('form'), async code => {
+      await api('/email/verify', {method: 'POST', data: {code: code.get('code')}});
+      await api('/account/email', {method: 'POST', data: {email, password}});
+      await refreshSession();
+      render();
+    });
+  });
+}
+async function messaging(root, id, initialRecipient) {
+  root.innerHTML = `${head('Messages')}<div class="stack"><form class="card panel search-form">
+    <input name="recipient" aria-label="Recipient username" placeholder="Username" required pattern="[A-Za-z0-9_]{3,30}">
+    <button type="submit" class="primary">New message</button></form>
+    <div class="stack" data-conversations></div><section class="card panel stack" data-conversation hidden></section></div>`;
+  const threads = root.querySelector('[data-conversations]');
+  formAction(root.querySelector('form'), data => go(`write/${url(data.get('recipient'))}`));
+  const conversation = root.querySelector('[data-conversation]');
+  let recipient = initialRecipient;
+  if (id || recipient) {
+    conversation.hidden = false;
+    const history = id ? await api(`/messages/${url(id)}`) : {other: recipient, messages: []};
+    recipient = history.other;
+    conversation.innerHTML = `<h2>@${esc(recipient)}</h2><div class="stack message-history"></div>
+      <form class="stack"><label>Message<textarea name="text" required maxlength="2000"></textarea></label>
+      <div class="form-error" role="alert" hidden></div><button type="submit" class="primary">Send message</button></form>`;
+    const list = conversation.querySelector('.message-history');
+    const draw = messages => messages.slice().reverse().map(message => `<article class="message ${message.sender === user ? 'message-mine' : ''}">
+      <small>@${esc(message.sender)} · ${esc(formattedDate(message.sentAt))}</small><p>${esc(message.body)}</p></article>`).join('');
+    list.innerHTML = draw(history.messages);
+    let offset = history.messages.length;
+    if (id && offset === 30) {
+      list.insertAdjacentHTML('beforebegin', '<button type="button" data-older>Older messages</button>');
+      onClick(conversation, '[data-older]', async button => {
+        const older = await api(`/messages/${url(id)}?offset=${offset}`);
+        list.insertAdjacentHTML('afterbegin', draw(older.messages));
+        offset += older.messages.length;
+        if (older.messages.length < 30) button.remove();
+      });
+    }
+    formAction(conversation.querySelector('form'), async data => {
+      const sent = await api(`/messages/to/${url(recipient)}`, {method: 'POST', data: {text: data.get('text')}});
+      go(`messages/${url(sent.id)}`);
+    });
+  }
+  await paged(threads, '/messages', 30, thread => threads.insertAdjacentHTML('beforeend',
+    `<a class="person-row row between" href="#messages/${url(thread.id)}"><strong>@${esc(thread.other)}</strong>
+    <small>${esc(formattedDate(thread.updatedAt))}</small></a>`), id || recipient ? '' : empty('No conversations yet','Start a message from a profile or enter a username.'));
 }
 function avatar(person, large = false) {
   const name = person.fullName || person.username;
@@ -143,7 +323,7 @@ function empty(title, text, action = '') {
 }
 function layout(page) {
   const nav = [['feed', '⌂', 'Home'], ['explore', '⌕', 'Explore'], ['notifications', '♧', 'Notifications'],
-    ['reports', '⚐', 'Review reports'], [`profile/${url(user)}`, '◉', 'My profile']];
+    ['messages', '✉', 'Messages'], ['verification', '✓', 'Verification'], ['reports', '⚐', 'Review reports'], [`profile/${url(user)}`, '◉', 'My profile']];
   const link = ([href, icon, label]) => `<a class="nav-link" href="#${href}" ${href === page ? 'aria-current="page"' : ''}>
     <span class="nav-icon" aria-hidden="true">${icon}</span>${label}</a>`;
   app.innerHTML = `<div class="workspace"><aside class="sidebar"><div class="sidebar-inner"><a href="#feed">${logo}</a>
@@ -165,30 +345,47 @@ async function sidebar(id) {
   rail.innerHTML = `<div class="rail-card">${personCard(profile.person)}</div>
     ${people.length ? `<div class="rail-card"><h2>Discover people</h2><div class="rail-list">${people.slice(0, 4).map(personCard).join('')}</div></div>` : ''}`;
 }
+function tagged(text) {
+  return esc(text).replace(/(?<![\w.@])@([a-zA-Z0-9_]{3,30})(?![\w])/g, (_, name) =>
+    `<a href="#profile/${url(name.toLowerCase())}">@${name}</a>`);
+}
 function postCard(post) {
   const mine = post.username === user;
   return `<article class="card post" data-post="${esc(post.id)}">
       <header class="post-head row between">${personCard(post)}<small>${esc(formattedDate(post.createdAt))}</small></header>
-      <div class="photo"><img src="/api/posts/${url(post.id)}/photos/0" alt="Photo shared by @${esc(post.username)}" loading="lazy">
+      ${post.video ? `<div class="video"><video controls playsinline preload="none" src="/api/posts/${url(post.id)}/video" aria-label="Video by @${esc(post.username)}"></video></div>` :
+      `<div class="photo"><a data-original href="/api/posts/${url(post.id)}/photos/0" target="_blank" rel="noopener" aria-label="Open full-size photo">
+      <img src="/api/posts/${url(post.id)}/previews/0" alt="Photo shared by @${esc(post.username)}" loading="lazy" decoding="async"></a>
       ${post.photoCount > 1 ? `<div class="carousel-controls"><button type="button" aria-label="Previous photo" data-slide="-1">‹</button>
-        <small class="slide-count">1 / ${post.photoCount}</small><button type="button" aria-label="Next photo" data-slide="1">›</button></div>` : ''}</div>
+        <small class="slide-count">1 / ${post.photoCount}</small><button type="button" aria-label="Next photo" data-slide="1">›</button></div>` : ''}</div>`}
       <div class="post-body"><div class="row wrap">
         <button type="button" class="outline ${post.liked ? 'like-active' : ''}" aria-pressed="${post.liked}" data-like>${post.liked ? '♥' : '♡'} ${post.likes} ${post.likes === 1 ? 'like' : 'likes'}</button>
         <button type="button" class="outline" aria-expanded="false" data-comments>${post.comments} ${post.comments === 1 ? 'comment' : 'comments'}</button>
         <button type="button" class="text-button" data-report>Report</button>
-        ${mine ? '<button type="button" class="text-button danger" data-delete>Delete</button>' : ''}</div>
-      ${post.caption ? `<p class="post-caption">${esc(post.caption)}</p>` : ''}
+        ${mine ? '<button type="button" class="text-button" data-edit>Edit post</button><button type="button" class="text-button danger" data-delete>Delete</button>' : ''}</div>
+      ${post.caption ? `<p class="post-caption">${tagged(post.caption)}</p>` : ''}
       <div class="comments" hidden><div class="comment-list stack"></div>
-        <form class="comment-form"><input name="text" aria-label="Write a comment" placeholder="Write a comment…" required maxlength="1000">
+        <div class="row" data-reply-status hidden><small></small><button type="button" class="text-button" data-cancel-reply>Cancel reply</button></div><form class="comment-form"><input name="text" aria-label="Write a comment" placeholder="Write a comment…" required maxlength="1000">
         <button class="primary" type="submit">Send</button></form></div></div>
     </article>`;
 }
 function wirePost(root, post, refresh) {
   let index = 0;
   const path = `/posts/${url(post.id)}`;
+  let parentId = null;
+  const replyStatus = root.querySelector('[data-reply-status]');
+  const slides = new Map();
   onClick(root, '[data-slide]', button => {
     index = (index + Number(button.dataset.slide) + post.photoCount) % post.photoCount;
-    root.querySelector('.photo img').src = `/api${path}/photos/${index}`;
+    root.querySelector('.photo img').src = slides.get(index)?.src || `/api${path}/previews/${index}`;
+    root.querySelector('[data-original]').href = `/api${path}/photos/${index}`;
+    const next = (index + 1) % post.photoCount;
+    if (!slides.has(next)) {
+      if (slides.size >= 3) slides.delete(slides.keys().next().value);
+      const image = new Image();
+      image.src = `/api${path}/previews/${next}`;
+      slides.set(next, image);
+    }
     root.querySelector('.slide-count').textContent = `${index + 1} / ${post.photoCount}`;
   });
   onClick(root, '[data-like]', async button => {
@@ -204,7 +401,19 @@ function wirePost(root, post, refresh) {
     flash(result.message);
     refresh();
   }));
-  onClick(root, '[data-delete]', () => confirmAction('Delete this post?', 'Its photos and comments will be removed.', async () => {
+  onClick(root, '[data-edit]', () => {
+    dialog.innerHTML = `<form class="stack"><h2>Edit post</h2><label>Caption<textarea name="text" rows="4" maxlength="1000">${esc(post.caption)}</textarea></label>
+      <div class="form-error" role="alert" hidden></div><div class="row">
+      <button class="primary" type="submit">Save caption</button><button type="button" data-close>Cancel</button></div></form>`;
+    onClick(dialog, '[data-close]', () => dialog.close());
+    formAction(dialog.querySelector('form'), async data => {
+      await api(path, {method: 'PUT', data: Object.fromEntries(data)});
+      dialog.close();
+      refresh();
+    });
+    dialog.showModal();
+  });
+  onClick(root, '[data-delete]', () => confirmAction('Delete this post?', 'Its media, likes, comments, and related reports will be removed.', async () => {
     await api(path, {method: 'DELETE'});
     refresh();
   }));
@@ -215,14 +424,28 @@ function wirePost(root, post, refresh) {
     if (!after) list.replaceChildren();
     const section = document.createElement('div');
     section.className = 'stack';
-    section.innerHTML = comments.map(comment => `<div class="comment-row"><p><a href="#profile/${url(comment.username)}">@${esc(comment.username)}</a> ${esc(comment.body)}</p>
-      <button type="button" class="text-button" data-report-comment="${comment.id}" aria-label="Report comment">Report</button></div>`).join('');
     list.append(section);
-    onClick(section, '[data-report-comment]', button => confirmAction('Report this comment?', 'Moderation will check the comment.', async () => {
-      const result = await api(`${path}/reports`, {method: 'POST', data: {commentId: Number(button.dataset.reportComment)}});
-      flash(result.message);
-      await loadComments();
-    }));
+    for (const comment of comments) {
+      const parent = comment.parentId && list.querySelector(`[data-children="${comment.parentId}"]`);
+      const destination = parent || section;
+      destination.insertAdjacentHTML('beforeend', `<div class="comment-thread"><div class="comment-row"><p>
+        <a href="#profile/${url(comment.username)}">@${esc(comment.username)}</a> ${tagged(comment.body)}</p>
+        <div class="row wrap">${comment.depth < 4 ? '<button type="button" class="text-button" data-reply>Reply</button>' : ''}
+        <button type="button" class="text-button" data-report-comment aria-label="Report comment">Report</button></div></div>
+        <div class="comment-children" data-children="${comment.id}"></div></div>`);
+      const thread = destination.lastElementChild;
+      onClick(thread, '[data-reply]', () => {
+        parentId = comment.id;
+        replyStatus.querySelector('small').textContent = 'Replying to @' + comment.username;
+        replyStatus.hidden = false;
+        root.querySelector('.comment-form input').focus();
+      });
+      onClick(thread, '[data-report-comment]', () => confirmAction('Report this comment?', 'Moderation will check the comment.', async () => {
+        const result = await api(`${path}/reports`, {method: 'POST', data: {commentId: comment.id}});
+        flash(result.message);
+        await loadComments();
+      }));
+    }
     if (!after && !comments.length) list.textContent = 'No comments yet.';
     if (comments.length === 30) {
       section.insertAdjacentHTML('beforeend', '<button type="button" data-more-comments>More comments</button>');
@@ -234,8 +457,11 @@ function wirePost(root, post, refresh) {
     panel.hidden = !panel.hidden;
     button.setAttribute('aria-expanded', String(!panel.hidden));
   });
+  onClick(root, '[data-cancel-reply]', () => { parentId = null; replyStatus.hidden = true; });
   formAction(root.querySelector('.comment-form'), async data => {
-    await api(`${path}/comments`, {method: 'POST', data: Object.fromEntries(data)});
+    await api(`${path}/comments`, {method: 'POST', data: {text: data.get('text'), parentId}});
+    parentId = null;
+    replyStatus.hidden = true;
     root.querySelector('.comment-form').reset();
     post.comments += 1;
     root.querySelector('[data-comments]').textContent = `${post.comments} ${post.comments === 1 ? 'comment' : 'comments'}`;
@@ -307,7 +533,7 @@ async function profile(root, username) {
     <div class="row wrap">${canView ? `<span><b>${profile.posts}</b> posts</span>` : ''}<span><b>${profile.followers}</b> followers</span><span><b>${profile.following}</b> following</span></div>
     <div class="row wrap">${mine ? '<a class="button primary" href="#edit">Edit profile</a><a class="button outline" href="#blocks">Blocked accounts</a>'
       : `<button class="primary" type="button" data-follow>${relationship === 'following' ? 'Unfollow' : relationship === 'pending' ? 'Cancel request' : person.isPrivate ? 'Request to follow' : 'Follow'}</button>
-      <button class="outline" type="button" data-block>Block</button>`}</div></div>
+      <button class="outline" type="button" data-block>Block</button>${canView ? `<a class="button outline" href="#write/${url(username)}">Message</a>` : ''} `}</div></div>
     <div class="stack" data-posts></div></div>`;
   onClick(root, '[data-follow]', async () => {
     await api(`${endpoint}/follow`, {method: 'PUT', data: {value: relationship === 'none'}});
@@ -363,11 +589,13 @@ async function blocks(root) {
   });
 }
 function compose(root) {
-  root.innerHTML = `${head('New post', 'Share a single photo or a carousel of up to eight.')}
+  root.innerHTML = `${head('New post', 'Share up to eight photos or one video.')}
     <form class="card panel stack">
-      <label>Photos<input name="images" type="file" multiple accept="image/jpeg,image/png,image/gif" required>
+      <label>Photos<input name="images" type="file" multiple accept="image/jpeg,image/png,image/gif">
         <small>PNG, JPEG, or GIF. Up to 6 MB per photo.</small></label>
       <div class="preview-grid" data-preview></div>
+      <label>Video<input type="file" name="video" accept="video/mp4,video/webm">
+        <small>One MP4 or WebM, up to 24 MB and 90 seconds.</small></label>
       <label>Caption<textarea name="caption" rows="4" maxlength="1000" placeholder="Write a caption…"></textarea></label>
       <label class="check"><input type="checkbox" name="sepia" value="true"> Apply sepia filter</label>
       <label>Sticker<select name="sticker"><option>None</option><option>Girl Power</option><option>Sparkles</option><option>Queen</option><option>Heart</option></select></label>
@@ -387,7 +615,12 @@ function compose(root) {
   }
   form.addEventListener('change', preview);
   formAction(form, async data => {
-    const photos = data.getAll('images');
+    const photos = data.getAll('images').filter(item => item.size);
+    const video = data.get('video');
+    if ((!photos.length && !video?.size) || (photos.length && video?.size)) throw new Error('Select photos or one video.');
+    if (video?.size > 24 * 1024 * 1024) throw new Error('Choose a video up to 24 MB.');
+    if (!video?.size) data.delete('video');
+    if (!photos.length) data.delete('images');
     if (photos.length > 8 || photos.some(image => image.size > 6 * 1024 * 1024)) {
       throw new Error('Select up to 8 photos, each under 6 MB.');
     }
@@ -450,6 +683,10 @@ async function render() {
     if (current.startsWith('profile/')) await profile(root, decodeURIComponent(current.slice(8)));
     else if (current === 'explore') await explore(root);
     else if (current === 'new') compose(root);
+    else if (current === 'messages') await messaging(root);
+    else if (current.startsWith('messages/')) await messaging(root, decodeURIComponent(current.slice(9)));
+    else if (current.startsWith('write/')) await messaging(root, null, decodeURIComponent(current.slice(6)));
+    else if (current === 'verification') await verificationPage(root);
     else if (current === 'notifications') await notifications(root);
     else if (current === 'reports') await reports(root);
     else if (current === 'edit') await edit(root);

@@ -129,3 +129,10 @@ These queries do not modify, insert or delete any records. Password hashes, CNIC
 - **ALMAS:** Photo and carousel post module responsibilities (Post.java, PhotoPost.java, CarouselPost.java), Sequence Diagram and Class Diagram preparation.
 
 - - **DANISH:** Notification module responsibilities (Notification.java, LikeNotification.java, FollowNotification.java), including inheritance and notification behavior.
+
+## Enhanced web branch
+
+The Spring Boot project on `enhanced-web-version` includes email verification,
+demo KYC, independent administration, video, nested comments and private
+messages. See the [web project guide](she-instagram-web/README.md) for the IntelliJ
+configuration, the non-destructive TiDB migration, and test instructions.

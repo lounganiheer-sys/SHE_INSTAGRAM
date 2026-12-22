@@ -33,6 +33,7 @@ class PhotoRenderer {
     }
 
     byte[] render(MultipartFile upload, Post post, int size) {
+        if (upload.getSize() > 6L * 1024 * 1024) throw Checks.bad("Choose photos up to 6 MB.");
         if (upload.isEmpty()) throw Checks.bad("Choose a photo to upload.");
         Path temp = null;
         try {
@@ -54,6 +55,30 @@ class PhotoRenderer {
                     org.slf4j.LoggerFactory.getLogger(PhotoRenderer.class).warn("Could not remove a temporary upload", e);
                 }
             }
+        }
+    }
+
+    byte[] thumbnail(byte[] bytes) {
+        try {
+            var image = ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+            double scale = Math.min(1, 480.0 / Math.max(image.getWidth(), image.getHeight()));
+            int width = Math.max(1, (int) (image.getWidth() * scale));
+            int height = Math.max(1, (int) (image.getHeight() * scale));
+            var reduced = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            var canvas = reduced.createGraphics();
+            try {
+                canvas.setColor(java.awt.Color.WHITE);
+                canvas.fillRect(0, 0, width, height);
+                canvas.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                canvas.drawImage(image, 0, 0, width, height, null);
+            } finally {
+                canvas.dispose();
+            }
+            var output = new ByteArrayOutputStream();
+            ImageIO.write(reduced, "jpg", output);
+            return output.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not create the photo preview", e);
         }
     }
 

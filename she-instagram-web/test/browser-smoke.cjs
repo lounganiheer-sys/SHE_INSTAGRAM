@@ -2,6 +2,16 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const {readFile} = require('node:fs/promises');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {execFileSync} = require('node:child_process');
+const mail = process.env.SHE_TEST_MAIL_DIR;
+const adminPassword = process.env.SHE_TEST_ADMIN_PASS;
+const reviewerPassword = process.env.SHE_TEST_REVIEWER_PASS;
+assert.ok(mail && adminPassword && reviewerPassword, 'Set the disposable mail sink and test administrator credentials.');
+const sample = name => join(__dirname, '../src/main/resources/static/samples', `${name}.png`);
+
 
 const base = process.env.SHE_TEST_URL || 'http://127.0.0.1:3000';
 const suffix = crypto.randomBytes(4).toString('hex');
@@ -17,20 +27,40 @@ async function request(context, path, method = 'GET', data) {
   const csrf = await (await context.request.get(`${base}/api/session`)).json();
   return context.request.fetch(`${base}/api${path}`, {method, data, headers: {'X-CSRF-Token': csrf.csrf}});
 }
+async function otp(email) {
+  for (let attempt=0; attempt<30; attempt++) {
+    try { return await readFile(join(mail,email), 'utf8'); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+  }
+  throw new Error('Verification email did not reach the local SMTP sink.');
+}
+async function admin(context, path, method = 'GET', data) {
+  const session = await (await context.request.get(`${base}/api/admin/session`)).json();
+  return context.request.fetch(`${base}/api/admin${path}`, {method, data, headers: {'X-CSRF-Token': session.csrf}});
+}
 async function register(page, account) {
   await page.goto(`${base}/#signup`);
+  await page.getByLabel('Email', {exact: true}).fill(account.email);
+  await click(page, 'Send code');
+  await page.getByLabel('Verification code').fill(await otp(account.email));
+  await click(page, 'Verify email');
   await page.getByLabel('Full name').fill(account.name);
   await page.getByLabel('Username', {exact: true}).fill(account.username);
-  await page.getByLabel('Email', {exact: true}).fill(account.email);
-  await page.getByLabel('CNIC or B-Form').fill(account.cnic);
+  await page.getByLabel('Demo CNIC').fill(account.cnic);
   await page.locator('input[name=password]').fill(account.password);
   await page.locator('input[name=confirm]').fill(account.password);
-  await page.getByRole('button', {name: 'Create account'}).click();
+  await click(page, 'Continue to samples');
+  await page.getByLabel('Sample selfie').setInputFiles(sample('selfie'));
+  await click(page, 'Review submission');
+  await click(page, 'Create account and submit');
   const recovery = page.locator('dialog code');
   await recovery.waitFor();
   account.recovery = await recovery.innerText();
-  await page.getByRole('button', {name: 'Done'}).click();
-  await page.getByRole('heading', {name: 'Your feed', exact: true}).waitFor();
+  await click(page, 'Done');
+  await page.getByText('Pending', {exact: true}).waitFor();
 }
 async function click(page, name) {
   await page.getByRole('button', {name, exact: true}).click();
@@ -69,20 +99,65 @@ async function run(browser) {
   const mobile = await browser.newContext({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true, deviceScaleFactor: 2});
   const a = await desktop.newPage();
   const b = await mobile.newPage();
+  const adminContext = await browser.newContext();
+  const reviewerContext = await browser.newContext();
+  const dashboard = await adminContext.newPage();
   a.setDefaultTimeout(9000);
   b.setDefaultTimeout(9000);
   try {
     await a.goto(base);
     await a.getByRole('heading', {name: 'Welcome back.'}).waitFor();
     if (process.env.SHE_TEST_SCREENSHOT) await a.screenshot({path: process.env.SHE_TEST_SCREENSHOT});
-    const denied = await request(desktop, '/signup', 'POST', {...first, fullName: first.name, cnic: first.cnic.slice(0, -1) + '3'});
+    const {csrf} = await (await desktop.request.get(`${base}/api/session`)).json();
+    const denied = await desktop.request.post(`${base}/api/signup`, {headers: {'X-CSRF-Token': csrf},
+      multipart: {...first, fullName: first.name, selfie: file('selfie.png', readFileSync(sample('selfie')))}});
     assert.equal(denied.status(), 400);
+    const lockedEmail = `locked_${suffix}@example.invalid`;
+    assert.equal((await request(desktop,'/email/start','POST',{email:lockedEmail})).status(),204);
+    const lockedCode = await otp(lockedEmail);
+    assert.equal((await request(desktop,'/email/start','POST',{email:lockedEmail})).status(),429);
+    const wrong = lockedCode === '000000' ? '000001' : '000000';
+    for (let i=0; i<5; i++) assert.equal((await request(desktop,'/email/verify','POST',{code:wrong})).status(),400);
+    assert.equal((await request(desktop,'/email/verify','POST',{code:lockedCode})).status(),400);
     const noCsrf = await desktop.request.post(`${base}/api/login`, {data: {identifier: 'missing', password: 'invalid'}});
     assert.equal(noCsrf.status(), 403);
     await register(a, first);
     await register(b, second);
     assert.equal(await b.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     console.log('PASS registration, CNIC validation, CSRF, and mobile layout');
+    assert.equal((await admin(desktop,'/users')).status(),401);
+    await dashboard.goto(`${base}/admin.html`);
+    await dashboard.getByLabel('Administrator username').fill('demo_admin');
+    await dashboard.getByLabel('Password').fill(adminPassword);
+    await click(dashboard,'Sign in');
+    await dashboard.getByRole('heading',{name:'Admin dashboard'}).waitFor();
+    assert.equal((await admin(reviewerContext,'/login','POST',{username:'demo_reviewer',password:reviewerPassword})).status(),204);
+    assert.equal((await admin(reviewerContext,'/users')).status(),403);
+    const caseFor = async username => (await (await admin(adminContext,'/kyc')).json()).find(entry => entry.username === username);
+    let firstCase = await caseFor(first.username);
+    assert.ok(firstCase);
+    assert.equal((await admin(desktop,`/kyc/${firstCase.id}/evidence/selfie`)).status(),401);
+    assert.equal((await admin(reviewerContext,`/kyc/${firstCase.id}/evidence/selfie`)).status(),200);
+    assert.equal((await admin(reviewerContext,`/kyc/${firstCase.id}`,'PUT',{status:'Rejected',reason:'Add both card samples.'})).status(),204);
+    await goto(a,'verification','Verification');
+    await a.getByText('Rejected',{exact:true}).waitFor();
+    const invalidSample = a.getByLabel('Sample selfie');
+    await invalidSample.setInputFiles(file('not-an-approved-sample.png'));
+    await click(a,'Submit for review');
+    await a.getByRole('alert').filter({hasText:'Choose only the downloadable demo samples.'}).waitFor();
+    await invalidSample.setInputFiles(sample('selfie'));
+    await a.getByLabel('Sample CNIC front').setInputFiles(sample('cnic-front'));
+    await a.getByLabel('Sample CNIC back').setInputFiles(sample('cnic-back'));
+    await click(a,'Submit for review');
+    await a.getByText('Pending',{exact:true}).waitFor();
+    firstCase = await caseFor(first.username);
+    assert.equal(firstCase.status,'Pending');
+    assert.ok(firstCase.selfie && firstCase.cnic);
+    assert.equal((await admin(adminContext,`/kyc/${firstCase.id}`,'PUT',{status:'Approved',reason:''})).status(),204);
+    await click(a,'Refresh status');
+    await a.getByText('Approved',{exact:true}).waitFor();
+    console.log('PASS real SMTP delivery, resend cooldown, OTP attempt exhaustion, synthetic KYC rejection/resubmission, admin/reviewer roles');
+
 
     await goto(a, 'edit', 'Edit profile');
     await a.getByLabel('Bio').fill('A real smoke-test profile.');
@@ -103,7 +178,10 @@ async function run(browser) {
       const image = document.querySelector('.post .photo img');
       return image?.complete && image.naturalWidth > 0;
     });
-    const renderedPixels = await carousel.locator('.photo img').evaluate(image => {
+    const renderedPixels = await carousel.locator('[data-original]').evaluate(async link => {
+      const image = new Image();
+      image.src = link.href;
+      await image.decode();
       const canvas = document.createElement('canvas');
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
@@ -142,6 +220,46 @@ async function run(browser) {
     await received.waitFor();
     assert.equal((await request(mobile, protectedPhoto)).status(), 200);
     console.log('PASS profile photo, private media, carousel effects, search, rejection, approval, and feed');
+    assert.equal((await request(mobile,`/posts/${id}`,'PUT',{text:'someone else'})).status(),403);
+    await goto(b,`write/${first.username}`,'Messages');
+    await b.getByLabel('Message',{exact:true}).fill('Private hello');
+    await click(b,'Send message');
+    await b.getByText('Private hello',{exact:true}).waitFor();
+    const threads = await (await request(mobile,'/messages')).json();
+    const threadId = threads[0].id;
+    assert.equal((await request(desktop,`/messages/${threadId}`)).status(),200);
+    const visitor = await browser.newContext();
+    assert.equal((await request(visitor,`/messages/${threadId}`)).status(),401);
+    await visitor.close();
+    await goto(b,'feed','Your feed');
+
+    const video = execFileSync('ffmpeg', ['-loglevel','error','-f','lavfi','-i','color=pink:s=160x96:r=10','-t','1',
+      '-c:v','libx264','-threads','1','-pix_fmt','yuv420p','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1']);
+    await goto(a,'new','New post');
+    await a.getByLabel('Video').setInputFiles({name:'sample.mp4',mimeType:'video/mp4',buffer:video});
+    await a.getByLabel('Caption').fill('Private video clip');
+    await click(a,'Share post');
+    const videoCard = a.locator('article.post').filter({hasText:'Private video clip'});
+    await videoCard.locator('video').waitFor();
+    const metadata = await videoCard.locator('video').evaluate(video => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Video metadata did not arrive')), 10000);
+      video.onloadedmetadata = () => { clearTimeout(timeout); resolve({width:video.videoWidth, duration:video.duration}); };
+      video.onerror = () => { clearTimeout(timeout); reject(new Error('Browser could not load video metadata')); };
+      video.preload = 'metadata';
+      video.load();
+    }));
+    assert.ok(metadata.width > 0 && metadata.duration > 0);
+    const videoId = await videoCard.getAttribute('data-post');
+    const range = await mobile.request.get(`${base}/api/posts/${videoId}/video`,{headers:{Range:'bytes=0-31'}});
+    assert.equal(range.status(),206);
+    assert.equal((await range.body()).length,32);
+    assert.equal((await mobile.request.get(`${base}/api/posts/${videoId}/video`,{headers:{Range:'bytes=99999999-'}})).status(),416);
+    const badVideo = await desktop.request.post(`${base}/api/posts`,{
+      headers:{'X-CSRF-Token':(await (await desktop.request.get(`${base}/api/session`)).json()).csrf},
+      multipart:{video:{name:'fake.mp4',mimeType:'video/mp4',buffer:Buffer.from('invalid')}}});
+    assert.equal(badVideo.status(),400);
+    console.log('PASS post editing/ownership, private message access, and transcoded video byte ranges');
+
 
     await received.getByRole('button', {name: '0 likes'}).click();
     await received.getByRole('button', {name: '1 like'}).waitFor();
@@ -152,9 +270,19 @@ async function run(browser) {
     await b.getByRole('textbox', {name: 'Write a comment'}).fill('Love this photo!');
     await click(b, 'Send');
     await b.getByText('Love this photo!', {exact: false}).waitFor();
+    await received.getByRole('button',{name:'Reply',exact:true}).click();
+    await b.getByRole('textbox',{name:'Write a comment'}).fill(`Thanks @${first.username}!`);
+    await click(b,'Send');
+    await received.locator('.comment-children').getByText('Thanks',{exact:false}).waitFor();
+    const tree = await (await request(mobile,`/posts/${id}/comments`)).json();
+    assert.equal(tree[1].parentId,tree[0].id);
+    assert.equal(tree[1].depth,1);
+    const notices = await (await request(desktop,'/notifications')).json();
+    assert.ok(notices.some(notice=>notice.message.includes('mentioned you in a comment')));
+
     const rejected = await request(mobile, `/posts/${id}/comments`, 'POST', {text: 'a scam link'});
     assert.equal(rejected.status(), 400);
-    await received.getByRole('button', {name: 'Report comment'}).click();
+    await received.getByRole('button', {name: 'Report comment'}).last().click();
     await click(b, 'Confirm');
     await goto(a, 'notifications', 'Notifications');
     await a.locator('main').getByText(`@${second.username} liked your post.`, {exact: true}).first().waitFor();
@@ -163,7 +291,7 @@ async function run(browser) {
     await click(a, 'Remove comment');
     await click(a, 'Confirm');
     await a.getByRole('heading', {name: 'No reports to review'}).waitFor();
-    assert.deepEqual(await (await request(mobile, `/posts/${id}/comments`)).json(), []);
+    assert.equal((await (await request(mobile, `/posts/${id}/comments`)).json()).length, 1);
     assert.equal((await request(mobile, `/posts/${id}/reports`, 'POST', {})).status(), 200);
     await a.reload();
     await click(a, 'Dismiss report');
@@ -223,6 +351,41 @@ async function run(browser) {
     await click(b, 'Log in');
     await b.getByRole('heading', {name: 'Your feed', exact: true}).waitFor();
     console.log('PASS blocking, unblocking, recovery-key rotation, session invalidation, and CNIC sign-in');
+    const changedEmail = `updated_${suffix}@example.invalid`;
+    assert.equal((await request(mobile,'/email/start','POST',{email:changedEmail,password:'wrong-password'})).status(),401);
+    assert.equal((await request(mobile,'/email/start','POST',{email:changedEmail,password:second.password})).status(),204);
+    assert.equal((await request(mobile,'/email/verify','POST',{code:await otp(changedEmail)})).status(),200);
+    assert.equal((await request(mobile,'/account/email','POST',{email:changedEmail,password:second.password})).status(),204);
+    const updated = await (await request(mobile,'/verification')).json();
+    assert.equal(updated.email,changedEmail);
+    assert.equal(updated.emailVerified,true);
+
+    assert.equal((await admin(adminContext,`/users/${second.username}/suspension`,'PUT',{value:true})).status(),204);
+    assert.equal((await request(mobile,'/feed')).status(),401);
+    assert.equal((await request(mobile,'/login','POST',{identifier:changedEmail,password:second.password})).status(),401);
+    assert.equal((await admin(adminContext,`/users/${second.username}/suspension`,'PUT',{value:false})).status(),204);
+    assert.equal((await request(mobile,'/login','POST',{identifier:changedEmail,password:second.password})).status(),200);
+    const secondPosts = await (await admin(adminContext,`/posts?username=${second.username}`)).json();
+    assert.equal((await admin(adminContext,`/posts/${secondPosts[0].id}`,'DELETE')).status(),204);
+    const comments = await (await admin(adminContext,`/comments?username=${second.username}`)).json();
+    assert.ok(comments.length > 0);
+    assert.equal((await admin(adminContext,`/comments/${comments[0].id}`,'DELETE')).status(),204);
+    await click(dashboard,'Accounts');
+    await dashboard.getByRole('textbox',{name:'Search accounts'}).fill(second.username);
+    await click(dashboard,'Search');
+    const row = dashboard.locator('article').filter({hasText:second.username});
+    await row.getByRole('button',{name:'Delete permanently'}).click();
+    await dashboard.locator('dialog').getByText(/conversations, messages and KYC requests/).waitFor();
+    await dashboard.locator('dialog').getByRole('button',{name:'Cancel'}).click();
+    assert.equal((await admin(adminContext,`/users/${second.username}`,'DELETE',{username:'wrong'})).status(),400);
+    assert.equal((await admin(adminContext,`/users/${second.username}`,'DELETE',{username:second.username})).status(),204);
+    assert.equal((await request(desktop,`/messages/${threadId}`)).status(),404);
+    assert.equal((await admin(adminContext,'/users/demo_admin','DELETE',{username:'demo_admin'})).status(),404);
+    const audit = await (await admin(adminContext,'/audit')).json();
+    assert.ok(audit.some(row=>row.action==='DELETE_USER' && row.target===second.username));
+    second.recovery = null;
+    console.log('PASS secure email change, suspension/session revocation, admin content/account deletion, audit log, and administrator isolation');
+
   } finally {
     for (const [context, account] of [[desktop, first], [mobile, second]]) {
       if (!account.recovery) continue;
@@ -235,6 +398,8 @@ async function run(browser) {
     }
     await desktop.close();
     await mobile.close();
+    await adminContext.close();
+    await reviewerContext.close();
   }
 }
 
