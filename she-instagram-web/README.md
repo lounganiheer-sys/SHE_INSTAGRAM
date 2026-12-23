@@ -1,8 +1,10 @@
 # SHE_INSTAGRAM — Final Web Application
 
-**Existing production website:** [https://she-instagram.onrender.com/](https://she-instagram.onrender.com/)
+**Live website:** [https://she-instagram-at0q.onrender.com](https://she-instagram-at0q.onrender.com)  
+**Final source branch:** [`final-web-version`](https://github.com/lounganiheer-sys/SHE_INSTAGRAM/tree/final-web-version)  
+**Deployed application revision:** [`0377e11`](https://github.com/lounganiheer-sys/SHE_INSTAGRAM/tree/0377e11fd5963dc00d606245b5e628446aaf94cf)
 
-This branch implements enhancements for the women-focused web application. The existing Render service remains on its deployed version.
+The final web application runs on Render with TiDB Cloud. It is an academic prototype using manual identity review. The [administrator portal](https://she-instagram-at0q.onrender.com/admin.html) is separate from ordinary user login and requires authorized credentials. Do not upload real identity documents for an ordinary public demo; use fictional evidence in an isolated synthetic-mode environment.
 
 ## Architecture
 
@@ -12,9 +14,10 @@ The frontend and backend are served by the same application. The repository incl
 
 ## Implemented functionality
 
-- Account registration, CNIC format validation, authentication and password recovery.
+- Email OTP signup, CNIC format validation, authentication, password recovery and account settings.
+- Manual KYC with consent-based protected evidence and an independent admin dashboard with audit records.
 - Public/private profiles, profile editing, follow requests, approval, blocking and user search.
-- Photo and carousel posts, sepia filters, stickers, likes, comments and notifications.
+- Photo and carousel posts, sepia filters, stickers, short videos, likes, comments, replies, mentions and notifications.
 - Reporting, automatic moderation and post-owner review.
 - Responsive browser interface for desktop and mobile.
 
@@ -46,7 +49,7 @@ For the full feature overview, project structure and design-pattern justificatio
 
 ## Final verification and administration
 
-The `final-web-version` branch keeps OTP registration, manual KYC, the independent admin dashboard, media, replies and mentions. The messaging interface and endpoints have been removed. The legacy conversation tables remain in TiDB without a destructive migration. Existing user deletion rules still apply when an account is deliberately deleted.
+The `final-web-version` branch is the source of the deployed final application, including OTP registration, controlled manual KYC, the independent admin dashboard, video, replies and mentions. The messaging interface and endpoints have been removed. The legacy conversation tables remain in TiDB without a destructive migration. Existing user deletion rules still apply when an account is deliberately deleted.
 
 ### Configure and run in IntelliJ IDEA
 
@@ -64,7 +67,7 @@ The `final-web-version` branch keeps OTP registration, manual KYC, the independe
 | Environment variable | Purpose |
 | --- | --- |
 | `SHE_DB_USER`, `SHE_DB_PASS` | TiDB account credentials |
-| `SHE_TIDB_HOST`, `SHE_TIDB_PORT`, `SHE_DB_NAME` | TiDB host, port, and database; the existing defaults are kept |
+| `SHE_TIDB_HOST`, `SHE_TIDB_PORT`, `SHE_DB_NAME` | TiDB host, port, and database; set the values for your own TiDB instance |
 | `SHE_IDENTITY_KEY` | Keep the same private key for an existing deployment; it protects CNIC and recovery-key lookup and OTP digests |
 | `SHE_SMTP_HOST`, `SHE_SMTP_PORT` | SMTP server and STARTTLS port, default 587 |
 | `SHE_SMTP_USER`, `SHE_SMTP_PASS` | SMTP credentials from your email provider |
@@ -74,7 +77,7 @@ The `final-web-version` branch keeps OTP registration, manual KYC, the independe
 | `SHE_DB_MIGRATE` | Enable the enhancement migration for a controlled maintenance run |
 | `SHE_DB_INIT_MODE` | Set to `always` only to create baseline tables in an empty database |
 
-Set up a real SMTP provider to deliver OTPs beyond the isolated test environment.
+The deployed setup uses Brevo SMTP: `smtp-relay.brevo.com`, port `2525`, with STARTTLS enabled. Use your provider-authorized login and sender address and keep the SMTP key private. Set up a compatible real SMTP provider to deliver OTPs beyond the isolated test environment.
 The service requires STARTTLS and validates the server identity. The
 `SHE_SMTP_STARTTLS=false` override is restricted to a loopback test sink.
 
@@ -104,16 +107,16 @@ The existing database can remain in place.
 
 **Synthetic mode is the default.** Use the test-image buttons on the identity step. The server accepts only its supplied synthetic samples. Sign-up still checks the female CNIC format. Use fictional account details in tests.
 
-Enable real documents only in a controlled HTTPS deployment after agreeing on consent, access, and retention with the project owner. Set `SHE_KYC_MODE=real`, a separate Base64-encoded 32-byte `SHE_KYC_DOCUMENT_KEY` (generate it with `openssl rand -base64 32`), and `SHE_KYC_REVIEWERS` to a comma-separated allowlist of existing administrators or reviewers. Keep secure cookies enabled. Provide HTTPS through the app or a trusted reverse proxy. The application requires consent and accepts one JPEG or PNG per field, up to 2 MB each.
+Enable real documents only in a controlled HTTPS deployment after agreeing on consent, access, and retention with the project owner. Set `SHE_KYC_MODE=real`, a separate Base64-encoded 32-byte `SHE_KYC_DOCUMENT_KEY` (generate it with `openssl rand -base64 32`), and `SHE_KYC_REVIEWERS` to a comma-separated allowlist of existing administrators or reviewers. Keep secure cookies enabled. Provide HTTPS through the app or a trusted reverse proxy. The application requires consent and accepts one JPEG or PNG per field, up to 2 MB each. A selfie alone or both sides of the CNIC (or all three) is sufficient. Incomplete CNIC pairs are rejected. For the signup wizard, verify email first, choose valid images, tick the consent checkbox, select **Review submission**, then **Create account and submit**.
 
 Uploads are processed in memory, re-encoded without uploaded metadata, and stored encrypted in TiDB. Access to real images is limited to allowlisted administrative users and audited. Owners can delete their images from **Verification** after confirming their password. Allowlisted reviewers can also erase them. Documents expire after seven days and are purged by the running application. If images are erased while a review is pending, the applicant can submit again. If you operate database backups, apply an appropriate separate retention policy to their encrypted copies. Preserve the document key securely while unexpired images still need review.
 
-The review is manual. The application makes no NADRA verification claim, and a selfie alone does not establish government identity. Verified users see their email status on **Verification**. To change an email, open **Account settings**, confirm the current password, and verify the new address with OTP. Use the existing `SHE_SMTP_*` variables for Gmail or a compatible STARTTLS provider.
+The review is manual. The application makes no NADRA verification claim, and a selfie alone does not establish government identity. Verified users see their email status on **Verification**. To change an email, open **Account settings**, confirm the current password, and verify the new address with OTP. Use the existing `SHE_SMTP_*` variables for Brevo or another compatible STARTTLS provider.
 
 ### Runtime and tests
 
-Docker includes FFmpeg and serves the app on port 3000 behind an HTTPS proxy.
-Videos are transcoded to streaming MP4 and stored in bounded TiDB chunks.
+Docker includes FFmpeg and FFprobe. The application reads `PORT` from the hosting environment (3000 is the local default; Render provided 10000 in deployment). Render terminates HTTPS. The deployment used a 30-second Hikari connection timeout and 30-second JDBC connection / 60-second socket timeouts, preserving TLS identity verification; after baseline and enhancement migrations were prepared, initialization and migration were disabled for ordinary starts.
+Photos accept JPEG, PNG or GIF, up to 6 MB per image and eight images per post. Short videos accept MP4 or WebM, up to 24 MB and 90 seconds. Videos are transcoded to streaming MP4 and stored in bounded TiDB chunks.
 Media endpoints enforce the same access rules as photos, including byte-range
 requests. New photos include smaller feed previews and preserve the full
 rendered original; legacy photos still work. Private account access rules continue to protect posts and media.
@@ -144,3 +147,7 @@ real-document allowlist. Set `SHE_TEST_HTTPS_URL` and `SHE_TEST_CA` (the path to
 test CA certificate), then run `python3 test/real-kyc-smoke.py` with the same test
 mail directory and administrator/reviewer credentials. This script uploads only
 the supplied fictional fixtures.
+
+## Deployment validation
+
+The public site and account creation were confirmed following the 23 December 2026 deployment. Test all remaining flows (OTP delivery, media, privacy, recovery, moderation and reviewer access) in a controlled environment before accepting real identity documents. Do not expose or reuse credentials shown in screenshots. Team responsibilities and the current live link are in the [repository README](../README.md).
