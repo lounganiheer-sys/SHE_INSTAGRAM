@@ -1,8 +1,10 @@
-# SHE_INSTAGRAM — Final Web Application
+# SHE_INSTAGRAM — Earlier Web Application (main branch)
 
-**Live website:** [https://she-instagram.onrender.com/](https://she-instagram.onrender.com/)
+**Current public website:** [https://she-instagram-at0q.onrender.com](https://she-instagram-at0q.onrender.com)
 
-A women-focused, responsive photo-sharing application deployed on Render with a TiDB Cloud database. Open the public link on a phone or computer; users do not need to install any software or run a personal web server.
+**Important:** This folder on the default `main` branch preserves an earlier Spring Boot web implementation. The final deployed application uses [`final-web-version`](https://github.com/lounganiheer-sys/SHE_INSTAGRAM/tree/final-web-version/she-instagram-web), with email OTP, controlled KYC, an independent admin interface, video and threaded replies. For current setup, use the [final application README](https://github.com/lounganiheer-sys/SHE_INSTAGRAM/blob/final-web-version/she-instagram-web/README.md). Do not deploy the earlier version or use its schema to overwrite the final database.
+
+The information below describes the earlier web implementation.
 
 ## Architecture
 
